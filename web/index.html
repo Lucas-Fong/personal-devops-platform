@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>项目工作台 · DevOps</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/onboarding.css" />
+    <script defer src="/attachments.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/onboarding.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand">
+          <img alt="" src="/mark.svg" />项目工作台<span>DevOps</span>
+        </div>
+        <div class="tools">
+          <button class="signal" id="signal" data-do="settings">连接中</button>
+          <button
+            id="pause"
+            class="iconbtn"
+            data-do="pauseAll"
+            title="暂停调度"
+            aria-label="暂停调度"
+            data-icon="pause"
+          ></button>
+          <button
+            class="iconbtn"
+            data-do="settings"
+            title="调度设置"
+            aria-label="调度设置"
+            data-icon="sliders"
+          ></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="alert" role="alert" hidden></div>
+      <section class="hero" id="projectHeader">
+        <div id="ridge" aria-hidden="true"></div>
+        <div class="heading">
+          <h1><select id="project" aria-label="当前项目"></select></h1>
+          <button id="base" data-do="sync" title="同步 main"></button>
+          <span class="spacer"></span>
+          <button class="btn" data-do="newProject"><i data-icon="plus"></i>新建项目</button>
+          <button class="btn primary" id="toggleComposer" data-do="toggleComposer" aria-controls="composer" aria-expanded="true">收起输入框</button>
+        </div>
+        <form id="composer">
+          <textarea
+            id="prompt"
+            maxlength="8000"
+            placeholder="写下目标、要求和验收方式…"
+            aria-label="新需求"
+            rows="2"
+          ></textarea>
+          <div id="prompt-files" aria-live="polite" hidden></div>
+          <div class="composer-row">
+            <span id="picker"></span>
+            <button
+              id="flag"
+              type="button"
+              class="btn flat"
+              data-do="urgent"
+              aria-pressed="false"
+            >
+              <i data-icon="flag"></i><span>普通优先级</span>
+            </button>
+            <button type="button" class="btn flat" data-do="example">
+              <i data-icon="idea"></i>示例
+            </button>
+            <span class="spacer"></span><kbd>⌘ ↵</kbd>
+            <button id="submit" class="btn primary" type="submit">
+              提交需求<i data-icon="up"></i>
+            </button>
+          </div>
+        </form>
+        <div id="flow"></div>
+        <p id="localNote" class="small"></p>
+        <div class="row project-tools">
+          <button class="btn flat" data-do="editProject"><i data-icon="sliders"></i>项目配置</button>
+          <span class="spacer"></span>
+          <button class="btn flat" id="notion" data-do="notion">连接 Notion</button>
+        </div>
+      </section>
+      <div class="layout">
+        <section class="queue">
+          <div class="row topic">
+            <h2>需求处理</h2>
+            <button class="btn flat" id="scope" data-do="scope" aria-pressed="false">全部项目</button>
+            <span class="spacer"></span>
+            <label class="search"
+              ><i data-icon="search"></i
+              ><input
+                type="search"
+                placeholder="搜索需求"
+                id="search"
+                aria-label="搜索需求"
+            /></label>
+            <button
+              class="iconbtn"
+              aria-label="查看归档"
+              title="查看归档"
+              data-do="archives"
+              data-icon="archive"
+              id="archives"
+            ></button>
+          </div>
+          <nav id="filters" aria-label="筛选需求"></nav>
+          <div id="jobs"></div>
+        </section>
+        <aside id="resources"></aside>
+      </div>
+    </main>
+    <dialog id="setupDialog" aria-labelledby="setupTitle"></dialog>
+    <dialog id="prefs" aria-labelledby="pref-title"></dialog>
+    <dialog id="detail" aria-labelledby="task-title"></dialog>
+    <dialog id="image-viewer" aria-label="附件预览">
+      <div class="row dialog-head"><strong></strong><span class="spacer"></span>
+        <button type="button" data-close-image class="iconbtn" aria-label="关闭预览" data-icon="close"></button>
+      </div>
+      <img alt="附件大图" />
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,2001 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (x) =>
+  String(x ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const paths = {
+  tick: "M4 12l5 5L20 6",
+  clip: "M20.5 11.5 11 21a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7L8.5 18a2 2 0 1 1-2.8-2.8l9-9",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  pause: "M8 5v14M16 5v14",
+  shelve: "M3 12v7h18v-7M12 3v11m-4-4 4 4 4-4",
+  play: "M6 4l13 8-13 8Z",
+  sliders: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
+  git: "M6 4v12m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M6 16c1-6 12 0 12-7",
+  flag: "M5 21V4c6-4 8 4 15 0v10c-7 4-9-4-15 0",
+  idea: "M9 17c0-3-4-4-4-8a7 7 0 1 1 14 0c0 4-4 5-4 8zm1 4h4",
+  up: "M5 18 18 5M6 5h12v12",
+  right: "M4 12h16m-5-5 5 5-5 5",
+  nodes: "M3 3h7v6H3zM14 15h7v6h-7zM14 3h7v6h-7zM6 9v9h8m-4-12h4",
+  code: "m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+  test: "M8 3h8M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 14h10",
+  box: "M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5",
+  check:
+    "M8 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3M8 2v5h8V2ZM8 14l3 3 5-6",
+  search: "M18 10.5a7.5 7.5 0 1 0-15 0 7.5 7.5 0 0 0 15 0Zm-2 5.5 5 5",
+  archive: "M2 4h20v5H2zM4 9v11h16V9m-11 5h6",
+  close: "M6 6l12 12M6 18 18 6",
+  cpu: "M5 5h14v14H5zM9 9h6v6H9zM2 9h3m-3 6h3m14-6h3m-3 6h3M9 2v3m6-3v3M9 19v3m6-3v3",
+  lock: "M4 10h16v11H4zM7 10V7a5 5 0 1 1 10 0v3m-5 5v2",
+  chevron: "m9 6 6 6-6 6",
+  plus: "M5 12h14m-7-7v14",
+  list: "M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1",
+  folder: "M3 5h7l2 3h9v11H3z",
+  refresh: "M4 12a8 8 0 1 0 2-5L3 10M3 4v6h6",
+};
+function icon(name, sz = 16) {
+  return (
+    '<svg aria-hidden="true" width="' +
+    sz +
+    '" height="' +
+    sz +
+    '" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    paths[name] +
+    '"/></svg>'
+  );
+}
+document
+  .querySelectorAll("[data-icon]")
+  .forEach(
+    (el) =>
+      (el.innerHTML = icon(
+        el.dataset.icon,
+        el.classList.contains("iconbtn") ? 18 : 16,
+      )),
+  );
+function draw() {
+  let layers = "";
+  const curves = [
+    [
+      114, 114, 97, 96, 95, 73, 69, 71, 52, 51, 27, 22, 34, 49, 42, 54, 38, 27,
+      34, 19, 17, 32, 34,
+    ],
+    [
+      125, 117, 127, 99, 83, 94, 82, 86, 73, 69, 84, 72, 60, 50, 45, 32, 43, 48,
+      61, 51, 64, 53, 39,
+    ],
+    [
+      117, 138, 126, 134, 141, 114, 100, 91, 102, 90, 84, 89, 80, 82, 70, 68,
+      59, 33, 41, 45, 32, 42, 46,
+    ],
+    [
+      163, 155, 150, 135, 129, 137, 133, 120, 128, 117, 112, 100, 95, 86, 96,
+      89, 75, 82, 61, 62, 50, 29, 30,
+    ],
+  ];
+  curves.forEach((arr, i) => {
+    let points = [];
+    for (let x = 0; x < 840; x++) {
+      const a = x / 40,
+        t = a % 1,
+        k = Math.floor(a);
+      let y =
+        arr[k] * (1 - t) +
+        arr[k + 1] * t +
+        Math.sin(x * 0.083) * 2 +
+        Math.sin(x * 0.24 + i) * 1.2 +
+        Math.sin(x * 0.65) * 0.6;
+      points.push(x + "," + y.toFixed(1));
+    }
+    layers +=
+      '<polygon points="0,204 ' +
+      points.join(" ") +
+      ' 840,204" fill="' +
+      ["#bddfd4", "#8dc9b7", "#4ba28c", "#257e70"][i] +
+      '"/>';
+  });
+  $("ridge").innerHTML =
+    '<svg viewBox="0 0 840 206" preserveAspectRatio="none"><defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset=".23" stop-color="white"/><stop offset=".84" stop-color="black"/></linearGradient><mask id="mist"><rect width="840" height="206" fill="url(#fade)"/></mask></defs><g mask="url(#mist)"><circle cx="499" cy="46" r="32" fill="#fff9dd"/>' +
+    layers +
+    '<path d="M326 90Q470 17 615 42T844 1" stroke="#fafefb" stroke-dasharray="4 5" stroke-width="1.4" fill="none"/><g fill="white" stroke="#529f8c" stroke-width="2"><circle cx="424" cy="52" r="4"/><circle cx="614" cy="42" r="4"/><circle cx="765" cy="35" r="4"/></g></g></svg>';
+}
+draw();
+const info = {
+  todo: ["待处理","pending",""],
+  doing: ["跟进中","active","blue"],
+  done: ["已完成","done","green"],
+  inbox: ["待拆解", "pending", ""],
+  planning: ["拆解中", "active", "blue"],
+  ready: ["等待开发", "pending", ""],
+  coding: ["开发中", "active", "blue"],
+  verify: ["等待测试", "pending", ""],
+  testing: ["测试中", "active", "blue"],
+  packready: ["等待打包", "pending", ""],
+  packaging: ["打包中", "active", "blue"],
+  staged: ["待安装", "pending", ""],
+  installing: ["安装中", "active", "blue"],
+  rollback: ["等待回退", "pending", "amber"],
+  rollingback: ["回退中", "active", "blue"],
+  waiting: ["等你补充", "attention", "amber"],
+  error: ["执行受阻", "attention", "red"],
+  paused: ["已暂停", "attention", "amber"],
+  shelved: ["已搁置", "shelved", ""],
+  cancelled: ["已取消", "cancelled", ""],
+  review: ["待验收", "review", "green"],
+  accepted: ["待推送", "review", "green"],
+  release: ["等待发布", "pending", ""],
+  releasing: ["发布复核中", "active", "blue"],
+  published: ["已推送", "done", "green"],
+  archived: ["已归档", "archived", ""],
+};
+let state,
+  latest = "",
+  current = "",
+  tab = "review",
+  urgent = false,
+  sending = false,
+  online = false,
+  timer,
+  draftKey = "nexus-draft",
+  lastDialog = "";
+const kinds = {nexus: "Nexus", dev: "软件开发", work: "AI 协作", manual: "手动跟进"};
+const policies = {
+  nexus: "需求并行开发，可合并的改动共用一个测试版。验收后自动复测并合并 main。",
+  dev: "每条需求在独立副本开发并检查差异。请在本机测试并验收。",
+  work: "Codex 按项目资料起草 Markdown 文稿，保留每轮交付稿供你验收。",
+  manual: "手动更新进度、提交交付说明和验收，不调用 Codex。"
+};
+const projectFor = (id) => state?.projects.find(p => p.id === id);
+let selected = localStorage.getItem("current-project") || "nexus", allProjects = false;
+const currentProject = () => projectFor(selected) || projectFor("nexus");
+const notionURL = (id) => "https://www.notion.so/" + id.replaceAll("-", "");
+const linkTo = (key, label) => '<a class="notion-link" href="' + esc(notionURL(key)) + '" target="_blank" rel="noopener noreferrer">' + label + " ↗</a>";
+function showComposer(open) {
+  const toggle = $("toggleComposer");
+  if (!toggle) return;
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.innerHTML = open ? "收起输入框" : icon("plus", 15) + "提需求";
+  $("projectHeader").classList.toggle("compact", !open);
+  $("composer").hidden = !open;
+  if (open) resize();
+}
+function projectHome() {
+  tab = selected === "nexus" ? "review" : "all";
+  showComposer(selected !== "nexus" || !!input.value || !!intake.batch("prompt").length);
+}
+function changeProject(id) {
+  selected = id;
+  localStorage.setItem("current-project", id);
+  draftKey = id === "nexus" ? "nexus-draft" : "project-draft-" + id;
+  nonce = localStorage.getItem(draftKey + "-nonce") || (id === "nexus" && localStorage.getItem("nexus-nonce")) || crypto.randomUUID();
+  input.value = localStorage.getItem(draftKey) || "";
+  intake.render("prompt");
+  projectHome();
+  if (urgent) $("flag").click();
+  $("search").value = "";
+  allProjects = false;
+  render();
+}
+function renderProject() {
+  const p = currentProject(), k = p.kind, online = p.binding?.enabled;
+  const options = state.projects.map(v => '<option value="' + esc(v.id) + '">' + esc(v.name) + '</option>').join("");
+  if ($("project").dataset.options !== options) {
+    $("project").innerHTML = options;
+    $("project").dataset.options = options;
+  }
+  $("project").value = p.id;
+  $("base").hidden = k !== "nexus";
+  $("localNote").textContent = state.demo && k === "nexus" ? "" : policies[k];
+  if (p.rootId)
+    $("localNote").textContent = policies[k]+" "+deliveryCopy(p.options?.delivery);
+  $("prompt").placeholder = k === "manual" ? "记录要跟进的事，可添加附件…" : k === "work" ? "写下任务目标和交付要求，可拖入参考资料…" : "想加什么功能，或修复什么问题？可拖入文件或粘贴截图。";
+  const status = state.notion?.[p.id] || {};
+  $("notion").hidden = !p.binding && !p.setup;
+  $("notion").classList.toggle("warn", !!status.error);
+  $("notion").textContent = !online ? (p.binding ? "Notion 已断开" : "连接 Notion") : "Notion · " +
+    (status.busy ? "同步中" : status.error ? "需检查" : status.time ? time(status.time) : "等待同步");
+  const steps = {
+    nexus: [["nodes","AI 拆解"],["code","开发"],["test","自动测试"],["box","更新本机"]],
+    dev: [["nodes","AI 拆解"],["code","独立开发"],["git","差异检查"]],
+    work: [["nodes","AI 拆解"],["list","撰写文稿"],["folder","保存交付稿"]],
+    manual: [["list","记录需求"],["flag","跟进进展"],["folder","提交说明"]]
+  }[k];
+  $("flow").innerHTML = [...steps,["check","人工验收"]].map(([i,l]) => "<span>" + icon(i,15) + l + "</span>").join(icon("right",15));
+}
+function distributionHTML(s, pending = "") {
+  const result = s.distribution || {}, a = result.artifact;
+  const last = result.message ? '<div class="rule"><strong>' + esc(result.message) + '</strong>' +
+    (result.tag ? '<p><code>' + esc(result.tag) + ' · ' + esc(result.sha.slice(0,8)) + '</code></p>' : "") +
+    (a ? '<details><summary>' + esc(a.name) + '</summary><code>' + esc(a.size) + ' 字节 · ' +
+       esc(a.passed) + ' 项测试通过<br>SHA-256 · ' + esc(a.sha256) + '</code></details>' : "") +
+    (result.error ? '<pre class="notice error">' + esc(result.error) + '</pre>' : "") +
+    (result.link ? '<p><a target="_blank" rel="noopener noreferrer" href="' + esc(result.link) + '">前往 GitHub 下载 ↗</a></p>' : "") +
+    '</div>' : "";
+  if (result.busy) return last + (result.locked ? '<p class="small">已进入推送阶段，请等待核验完成。</p>' :
+    '<div class="actions">' + btn("stopDistribution","停止本次发布") + '</div>');
+  const source = '<p>从已合入的 <code>main · v' + esc(s.version) + ' · ' + esc(s.main.slice(0,8)) +
+    '</code> 发布，不含待验收需求。</p>' +
+    '<p class="small">源码保留在私有仓库的 <code>release/beta</code> 分支。DMG 通过 <a href="https://github.com/Lucas-Fong/Nexus-Beta/releases" target="_blank" rel="noopener noreferrer">Nexus-Beta</a> 的 GitHub 预发布公开下载，内测版也能通过「更新」获取。</p><p class="small">本机架构 · 临时签名，未经 Apple 公证。旧内测版首次切换下载地址需手动安装。</p>';
+  const conflict = s.settings.pause ? "请先恢复调度" :
+    (!s.synced || s.warning || s.syncing || s.issue) ? "请先同步 GitHub main" :
+    s.jobs.some(j => j.kind === "nexus" && has(j.state,"testing packaging installing rollingback release releasing")) ?
+      "等待当前测试、安装或发布结束后再操作" : "";
+  if (conflict) return last + source + '<div class="actions"><button type="button" class="btn" disabled>发布新内测版</button><small>' + conflict + '</small></div>';
+  const retry = result.failed && a && result.sha === s.main;
+  if (pending && (pending !== "retryDistribution" || retry)) {
+    return last + source + '<div class="notice"><strong>确认向所有人公开安装包？</strong><p>' +
+      (pending === "retryDistribution" ? "将复用同一份已校验的安装包，继续核对上传记录。" :
+      "将全量复测、制作新的内测 DMG 并上传。不会更改 main 或替换本机应用。") +
+      '</p><div class="actions">' + btn(pending, pending === "retryDistribution" ? "确认继续发布" : "确认打包并发布", "primary") +
+      btn("cancelDistribution","取消") + '</div></div>';
+  }
+  return last + source + '<div class="actions">' +
+    (retry ? btn("prepareRetry","继续发布原安装包","primary") : "") +
+    btn("prepareDistribution",retry ? "另发新版本" : "发布新内测版","", "git") + '</div>';
+}
+function renderDistribution(pending) {
+  const box = $("distribution");
+  if (!box) return;
+  const key = JSON.stringify([state.main,state.version,state.distribution?.run]);
+  if (box.dataset.key !== key) pending = "";
+  pending = pending ?? box.dataset.pending ?? "";
+  const html = distributionHTML(state,pending);
+  if (pending && !html.includes('data-do="' + pending + '"')) pending = "";
+  if (box.dataset.html !== html) {
+    box.innerHTML = html;
+    box.dataset.html = html;
+  }
+  box.dataset.pending = pending;
+  box.dataset.key = key;
+}
+function projectDialog(create) {
+  const p = currentProject();
+  if (create || p.rootId) return startProjectWizard(create ? null : p);
+  const d = $("prefs");
+  const field = (label,id,value,limit) => '<label class="stack">' + label + '<textarea class="field" id="' + id + '" maxlength="' + limit + '" rows="3">' + esc(value) + '</textarea></label>';
+  d.innerHTML = '<div class="row dialog-head"><h2 id="pref-title">' + esc(p.name) + ' · 项目配置</h2><span class="spacer"></span>' + closeBtn + '</div><div class="dialog-body">' +
+    '<p class="small">' + esc(policies[p.kind]) + (p.repo ? '<br><code>' + esc(p.repo) + '</code>' : '') + '</p>' +
+    (p.id === "nexus" && !state.demo ? '<details id="distributionPanel"><summary>内测发布</summary><div id="distribution"></div></details>' : "") +
+    field("项目背景","background",p.background,6000) + field("项目配置 · 交付要求和限制","config",p.config,3000) +
+    '<p class="small note-text">仅用于本项目后续任务。请勿填写密钥。</p>' +
+    setupAdvanced(p.kind,p.options || {interval:60,parallel:4,delivery:"manual"},true,
+      {panel:btn("notion",p.binding?.enabled?"管理 Notion 知识库":"连接 Notion 知识库"),enabled:!!p.binding?.enabled}) +
+    (p.knowledge ? '<details><summary>Notion 项目资料</summary><p>' + esc(p.knowledge) + '</p></details>' : "") +
+    '<div class="actions">' + btn("saveProfile", "保存配置", "primary") + "</div></div>";
+  renderDistribution("");
+  if (!d.open) d.showModal();
+}
+function notionDialog() {
+  const d = $("prefs"), p = currentProject(), b = p.binding, st = state.notion?.[p.id] || {};
+  d.innerHTML = '<div class="row dialog-head"><h2 id="pref-title">Notion 知识库</h2><span class="spacer"></span>' +
+    closeBtn + '</div><div class="dialog-body"><h3>' + esc(p.name) + '</h3>' +
+    '<p class="small note-text">每个项目独立管理背景、配置和需求清单。使用本机 Notion CLI 的登录。能编辑清单的人都能派发任务，请限制编辑权限。</p>' +
+    (!b && state.template ? '<div class="actions">' + linkTo(state.template, "打开 Notion 空白模板") + '</div><p class="small note-text">在 Notion 复制整页，再用副本链接绑定。母版不会接收任务。</p>' : "") +
+    (state.demo ? '<div class="notice amber">演练环境不会连接或写入 Notion。</div>' :
+    (b ? '<div class="actions">' + linkTo(b.page,"打开项目知识库") + linkTo(b.db,"需求清单") + '</div>' +
+      '<p class="small note-text">' + (b.enabled ? st.busy ? "正在同步" : st.time ? "最近同步 " + time(st.time) : "等待同步" : "已断开，历史关联保留") + '</p>' +
+      (st.error ? failureNotice(st.error) : "") : "") +
+    '<section><p>手机填好「需求」和「需求说明」，将「操作」选为「派发」。Mac 醒着且服务在线时，' + intervalCopy(p.options?.interval) + '。</p>' +
+    '<p class="small note-text">同步时写入新需求，旧任务可在详情中关联。请在本机验收。' +
+      (p.kind==="nexus"?"Nexus 验收通过后自动合并 main。":"") + '</p></section>' +
+    (b ? "" : '<label class="stack">独立项目页链接<input id="pageURL" type="url" class="field" value="' + esc(p.setup ? notionURL(p.setup) : "") + '" placeholder="粘贴模板副本或项目首页链接"></label>' +
+    '<p class="small note-text">可绑定已有模板副本，或在空白项目页初始化。留空时自动新建项目知识库。</p>' +
+    '<details class="setup-extra"><summary>新建位置 · 选填</summary><label class="stack">上级页面链接<input type="url" class="field" id="notionParent" placeholder="留空时尝试新建私人页"></label></details>') +
+    (p.kind === "manual" ? "" : '<label class="row check-line"><input id="auto" type="checkbox" ' + (b?.auto ? "checked" : "") + '>允许 Notion 派发后自动调用 Codex' + (p.kind === "nexus" ? "并更新本机 Nexus" : "") + '。关闭时只接收，需在本机开始。</label>') +
+    '<div class="actions">' +
+    (b?.enabled ? btn("syncNotion","立即同步","primary","refresh") + btn("bind","保存设置") + btn("disconnect","断开同步","danger")
+      : b ? btn("bind","重新连接","primary") : btn("bind","绑定已有项目页","primary") + btn("provision","初始化并绑定")) + '</div>' +
+    '<p class="small note-text" role="status" id="notionResult"></p>') + '</div>';
+  if (!d.open) d.showModal();
+}
+$("project").onchange = () => changeProject($("project").value);
+
+const activeJob = () => state?.jobs.find((j) => j.id === current);
+const batchLead = j => !j.batch || j.batch.ids[0] === j.id;
+const batchLabel = j => j.batch ? " · " + j.batch.ids.join("、") : "";
+const batchJobs = j => j.batch ? j.batch.ids.map(id => state.jobs.find(x => x.id === id && x.batch?.key === j.batch.key)).filter(Boolean) : [];
+const stopping = (j) => ({ paused: "正在暂停", shelved: "正在搁置", cancelled: "正在取消" })[j.stopRequested];
+const phase = (s, k) =>
+  k === "work" && s === "coding" ? "撰写中" : k === "work" && s === "ready" ? "等待撰写" : info[s][0];
+function taskPhase(j) {
+  if (j.batch && j.state === "review") return "联合验收";
+  if (j.mainWait) return j.dependsOn === j.mainWait ? "等待合入" : "等待更新";
+  if (j.dependsOn && j.state === "inbox") return "等待前置";
+  if (j.dependsOn && j.state === "staged") return "等待合入";
+  if (j.carry && j.state === "inbox") return "等待迁移";
+  if ((j.carry || j.plannedDependent) && j.state === "planning") return "迁移中";
+  if (j.conflicts?.length && has(j.state, "ready coding")) return j.state === "ready" ? "待合并" : "合并中";
+  return phase(j.state, j.kind);
+}
+const badge = (j) =>
+  '<span class="badge ' +
+  (j.stopRequested ? "amber" : info[j.state][2]) +
+  '"><span class="dot"></span>' +
+  (stopping(j) || (j.state === "waiting" && j.buildReview ? "待授权" : taskPhase(j))) +
+  "</span>";
+const btn = (action, label, style = "", symbol = "") =>
+  '<button type="button" class="btn ' +
+  style +
+  '" data-do="' +
+  action +
+  '">' +
+  (symbol ? icon(symbol, 15) : "") +
+  label +
+  "</button>";
+const closeBtn =
+  '<button class="iconbtn" data-do="close" aria-label="关闭">' +
+  icon("close", 19) +
+  "</button>";
+const active = (s) =>
+  has(s, "planning coding testing packaging installing rollingback releasing");
+function releaseEvents(j) {
+  const start = j.events.findLastIndex((e, i) => e.state === "release" && j.events[i-1]?.state !== "release");
+  return start < 0 ? [] : j.events.slice(start);
+}
+function since(j) {
+  const shipping = has(j.state, "release releasing");
+  if (!active(j.state) && !shipping) return time(j.updated);
+  const start = shipping && releaseEvents(j)[0]?.at || j.events.at(-1).at;
+  const label = shipping ? (j.state === "release" ? "排队" : "发布") : "本步";
+  return '<span data-start="' + esc(start) + '" data-label="' + label + '"></span>';
+}
+function duration(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+function releaseSummary(j) {
+  const events = releaseEvents(j);
+  const start = Date.parse(events[0]?.at);
+  const review = Date.parse(events.find(e => e.state === "releasing")?.at);
+  const push = Date.parse(events.find(e => e.state === "releasing" && e.msg.startsWith("发布复测 "))?.at);
+  const end = Date.parse(events.find(e => e.state === "published")?.at);
+  if (!(start <= review && review <= push && push <= end)) return "";
+  return "发布用时 " + duration(end-start) + " · 排队 " + duration(review-start) +
+    " · 复核 " + duration(push-review) + " · 推送 " + duration(end-push);
+}
+function updateTimers() {
+  document.querySelectorAll("[data-start]").forEach((el) => {
+    el.textContent = el.dataset.label + " " + duration(Date.now() - Date.parse(el.dataset.start));
+  });
+}
+const time = (t) =>
+  new Date(t).toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const has = (v, ss) => ss.split(" ").includes(v);
+const toastElement = $("toast");
+function toast(msg) {
+  let node = toastElement;
+  clearTimeout(timer);
+  (document.querySelector("dialog[open]") || document.body).append(node);
+  node.textContent = msg;
+  node.hidden = false;
+  timer = setTimeout(() => (node.hidden = true), 3500);
+}
+async function sync(force = false) {
+  try {
+    let res = await fetch("/api/state", {
+      headers: { "X-Nexus": "board" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) throw Error("无法连接本地工作台");
+    let body = await res.text();
+    if (body === latest && online && !force) return;
+    state = JSON.parse(body);
+    latest = body;
+    online = true;
+    render();
+  } catch (e) {
+    online = false;
+    $("alert").hidden = false;
+    $("alert").textContent = "本地服务连接中断，正在重连。未提交的文字已保留。";
+    $("signal").textContent = "已离线";
+    $("signal").className = "signal off";
+    $("submit").disabled = true;
+    console.error(e);
+  }
+}
+async function post(action, extra = {}, job = null, batch = null) {
+  if (sending || !online) return false;
+  sending = true;
+  try {
+    if (batch?.length) {
+      toast("正在读取 " + batch.length + " 个附件…");
+      extra.attachments = await batch.encode();
+    }
+    let r = await fetch("/api/change", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Nexus": state.csrf },
+      body: JSON.stringify({
+        action,
+        ...extra,
+        ...(job ? { id: job.id, rev: job.rev, batchKey: job.batch?.key } : {}),
+      }),
+    });
+    let result = await r.json();
+    if (!r.ok) throw Error(result.error || "请刷新后重试");
+    await sync(true);
+    return result;
+  } catch (e) {
+    await sync();
+    if (action === "purge" || action === "previewDelete") {
+      const message = $("detailMessage");
+      if (activeJob()?.id === job?.id && message) {
+        $("confirm").replaceChildren();
+        message.hidden = false;
+        message.textContent = e.message;
+        message.scrollIntoView({ block: "nearest" });
+      } else toast(e.message);
+    } else toast(explainFailure(e.message).title);
+    return false;
+  } finally {
+    sending = false;
+  }
+}
+function render() {
+  const { settings, jobs, main, version, issue, free } = state;
+  if (!projectFor(selected)) {
+    changeProject("nexus");
+    return;
+  }
+  renderProject();
+  if ($("prefs").open) renderDistribution();
+  const a = jobs.filter((j) => has(j.state, "coding planning"));
+  const working = jobs.filter(j => batchLead(j) && active(j.state));
+  const paused = settings.pause;
+  const note = [
+    state.demo ? "独立演练环境 · 已禁用远端推送" : "",
+    issue && "Nexus · " + explainFailure(issue).title,
+    state.warning && "Nexus · " + state.warning,
+    paused ? "调度已暂停。正在执行的环节会继续，新需求仍可提交。" : "",
+    free <= 1.5 && state.buildHold ? state.buildHold : "",
+  ]
+    .filter(Boolean)
+    .join("  ");
+  $("alert").hidden = !note;
+  $("alert").textContent = note;
+  $("signal").innerHTML =
+    '<span class="dot"></span>' +
+    (paused ? "调度暂停" : issue ? "需检查" : "调度中") +
+    ' <span class="mono">' +
+    (working.length ? working.length + " 项运行" : "空闲") +
+    "</span>";
+  $("signal").title = "Codex " + a.length + "/" + settings.limit +
+    " · 测试 " + working.filter(x => x.state === "testing").length + "/" + settings.testLimit +
+    " · 打包 " + working.filter(x => x.state === "packaging").length + "/" + settings.packLimit;
+  $("signal").className = "signal" + (paused || issue ? " off" : "");
+  $("pause").innerHTML = icon(paused ? "play" : "pause", 18);
+  $("pause").title = paused ? "恢复调度" : "暂停调度";
+  $("pause").setAttribute("aria-label", $("pause").title);
+  $("base").innerHTML =
+    icon("git", 14) +
+    " main <span>·</span> " +
+    (state.syncing ? "同步中" : version ? "v" + esc(version) : "未连接") +
+    icon("refresh", 12);
+  $("base").disabled = Boolean(state.syncing);
+  $("base").title = state.synced
+    ? "上次核对 GitHub " + time(state.synced) + " · 点击同步"
+    : "同步 main";
+  $("submit").disabled = false;
+  let lanes = "";
+  for (let i = 0; i < Math.max(settings.limit, a.length); i++)
+    lanes += lane("code", "Codex " + (i + 1), a[i]);
+  lanes += state.distribution?.busy ? '<div class="rule small">内测发布 · ' + esc(state.distribution.message) + '</div>' :
+    buildLanes("test", "Nexus 测试", "testing", settings.testLimit) +
+    buildLanes("box", "Nexus 打包", "packaging", settings.packLimit) +
+    lane("git", "安装 / 发布", jobs.find(j => has(j.state, "installing rollingback releasing")));
+  $("resources").innerHTML =
+    '<div class="card"><div class="row"><h3>本机调度</h3><span class="spacer"></span>' +
+    btn("settings", "设置", "flat", "sliders") +
+    "</div>" +
+    lanes +
+    '<div class="rule small"><div class="row">Nexus 基线<span class="spacer"></span><code>main · ' +
+    esc(main.slice(0, 8)) +
+    '</code></div><div class="row">磁盘可用<span class="spacer"></span><code>' +
+    free +
+    ' GB</code></div></div></div><div class="card"><div class="row">' +
+    icon("lock") +
+    '<h3>当前项目</h3></div><p class="small rule">' + esc(currentProject().name) + ' · ' + kinds[currentProject().kind] +
+      '</p>' + (currentProject().binding || currentProject().setup ?
+        '<div class="actions">' + btn("notion","Notion 知识库","","folder") + '</div>' : "") + '</div>';
+  renderJobs();
+  if ($("detail").open) renderDetail();
+}
+function buildLanes(symbol, label, stage, limit) {
+  const rows = state.jobs.filter(j => batchLead(j) && j.state === stage);
+  const idle = !state.buildHold ? "空闲" : state.buildHold.includes("磁盘") ? "等空间" : "总数已满";
+  return Array.from({length: Math.max(limit, rows.length)}, (_, i) =>
+    lane(symbol, label + " " + (i + 1), rows[i], idle)).join("");
+}
+function lane(i, label, j, idle = "空闲") {
+  return (
+    '<div class="lane"><span class="box ' +
+    (j ? "on" : "") +
+    '">' +
+    icon(i, 16) +
+    "</span>" +
+    label +
+    (j
+      ? '<button class="link" data-job="' +
+        j.id +
+        '">' +
+        (j.batch ? j.batch.ids.length + " 项联合" : j.id) +
+        " · " +
+        (stopping(j) || taskPhase(j)) +
+        "</button>"
+      : '<span class="label">' +
+        (state.settings.pause ? "暂停" : idle) +
+        "</span>") +
+    "</div>"
+  );
+}
+function explainFailure(raw, job = {}) {
+  const text = String(raw || "").trim();
+  const match = (title, help = "") => ({title, help});
+  const active = job.state === "error";
+  if (/thread\/resume.*already has an active writer/i.test(text))
+    return match("原 Codex 对话被占用", "补充已保存。点击「接续处理」，工作台会先尝试原对话。若仍被占用且上一轮已结束，将沿用历史和原工作目录继续。");
+  if (/^Codex 原对话/.test(text))
+    return match("正在等待原对话结束", "请等当前对话处理完再点「接续处理」。已保存的内容无需重新提交。");
+  if (/no space left on device|disk (?:is )?full|ENOSPC/i.test(text))
+    return match("本机可用空间不足", "请先腾出磁盘空间，再重试。");
+  if (/resource deadlock avoided/i.test(text) && /git|mmap|index/i.test(text))
+    return match("Git 暂时读不到项目文件", "如果项目在 iCloud，请在访达中选择「保留下载」。等整个项目下载完成后再重试。");
+  const space = text.match(/^(.+?):(\d+): (new blank line at EOF|trailing whitespace)/m);
+  if (space) {
+    const where = space[1].split("/").pop() + " 第 " + space[2] + " 行";
+    const eof = space[3].startsWith("new");
+    return match(eof ? "提交前检查发现文件末尾有多余空行" : "提交前检查发现行尾有多余空白",
+      where + "。请只清理多余的空白，保留原有改动，再继续提交。");
+  }
+  if (/operation not permitted|permission denied|EACCES/i.test(text))
+    return match("当前操作缺少访问权限", "请让 Codex 核对被拒绝的文件或命令，再决定是否需要授权。");
+  if (/compile command failed due to signal (?:4|6|10|11)\b|fatal error encountered during compilation|swift-frontend.*(?:crash|abort)/i.test(text)) {
+    const issue = job.repairInfo || job.buildFailure;
+    const packaging = issue ? issue.stage === "packaging" : job.kind === "nexus" && job.passed > 0 && job.resume === "verify";
+    const progress = packaging && job.passed ? job.passed + " 项自动测试已通过，本轮未生成可安装的测试版。" : "编译意外中止，具体原因还需排查。";
+    let next = "";
+    if (active && job.repairInfo)
+      next = "建议把编译日志交给 Codex，沿用当前分支返修后再测试和打包。";
+    else if (active && job.resume === "verify")
+      next = "「重试当前环节」只会用原代码复测，建议先检查编译日志。";
+    else if (job.state === "archived" && packaging)
+      next = "如需继续，请先恢复需求，再选择返修或复测。";
+    return match(packaging ? "打包时编译器崩溃" : "编译器崩溃", progress + next);
+  }
+  if (/FAIL:/.test(text)) {
+    const overlay = /FAIL: [^\n]*NotchOverlayStateTests\.swift/.test(text);
+    return match(overlay ? "浮层显示与收起的自动测试未通过" : "有自动测试未通过",
+      "请保留当前分支，让 Codex 根据失败记录修复并复测。");
+  }
+  const swift = text.match(/([^/\s:]+\.swift):(\d+)(?::\d+)?: (?:fatal )?error:/i);
+  if (swift) return match("Swift 代码编译未通过", swift[1] + " 第 " + swift[2] + " 行附近有编译错误，请让 Codex 修复后复测。");
+  if (/could not resolve host|failed to connect|connection (?:refused|reset)|failed to fetch|load failed|networkerror|timed out/i.test(text))
+    return match("服务暂时无法连接", "请检查连接并刷新状态，先确认上次操作是否生效。");
+  if (/authentication failed|not authenticated|login required|not logged in/i.test(text))
+    return match("登录验证未通过", "请核对对应服务的登录状态，不要在需求中粘贴密码或密钥。");
+  if (/not a git repository/i.test(text))
+    return match("无法识别 Git 仓库", "请核对项目目录，并确认隐藏的 .git 文件已完整下载。");
+  if (/^git 退出码|^fatal:/im.test(text))
+    return match("Git 操作未完成", "请让 Codex 检查仓库和当前分支，保留未提交的改动。");
+  if (/[\u4e00-\u9fff]/.test(text) && !/退出码|[a-z]{3,} [a-z]{3,}|error:|traceback/i.test(text) && !text.includes("\n"))
+    return match(text);
+  return match("当前操作未完成，原因待排查", "请让 Codex 查看原始日志，确认失败原因后再继续。");
+}
+
+function repairing(j) {
+  return !!j.diagnostic && j.fixes > 0 && (j.state === "ready" || j.state === "coding") && !j.stopRequested;
+}
+
+function repairStatus(j) {
+  if (j.manualRepair) return j.state === "coding" ? "Codex 正在返修" : "等待 Codex 返修";
+  return j.state === "coding" ? "正在自动返修" : "等待自动返修";
+}
+
+function failureNotice(raw, j = {}) {
+  const {title, help} = explainFailure(raw, j);
+  const fixing = repairing(j);
+  const count = j.repairInfo?.count || 0;
+  const repeat = count > 1 ? "同一份代码已在" + (j.repairInfo.stage === "packaging" ? "打包" : "测试") +
+    "环节" + (j.repairInfo.kind === "crash" ? "触发 " + count + " 次编译器崩溃。" : "失败 " + count + " 次。") : "";
+  const advice = fixing ? repairStatus(j) + "，无需手动重试。" : repeat + help;
+  const details = title === raw ? "" :
+    "<details><summary>" + (j.repairInfo || fixing ? "查看诊断日志" : "查看原始日志") + "</summary><pre>" + esc(raw) + "</pre></details>";
+  return '<div class="notice failure ' + (fixing ? "amber" : "error") + '"><strong>' +
+    esc(title) + "</strong>" + (advice ? "<p>" + esc(advice) + "</p>" : "") + details + "</div>";
+}
+
+function eventText(event) {
+  const prefix = "需要处理 · ";
+  if (event.state === "error" && event.msg.startsWith(prefix))
+    return prefix + explainFailure(event.msg.slice(prefix.length)).title;
+  return event.msg;
+}
+
+function detailStatus(j) {
+  if (j.state === "error") return "当前环节已停止";
+  if (j.state === "archived" && j.error) return "需求已归档，以下是归档前的执行结果。";
+  if (repairing(j)) return repairStatus(j);
+  return reason(j).slice(0, 180);
+}
+
+function testStatus(j) {
+  const p = j.testProgress;
+  if (p.phase === "compile") {
+    return "正在编译测试程序" + (p.total ? " · Swift " + p.current + "/" + p.total + " 步" : "");
+  }
+  const replay = j.state === "releasing";
+  const count = p.current + (replay && j.passed && p.current <= j.passed ? "/" + j.passed : "");
+  return (p.cached ? "已复用编译结果 · " : "") + (replay ? "全量复测" : "自动测试") +
+    (p.current ? "已通过 " + count + " 项" : "运行中");
+}
+function reason(j) {
+  if (j.gathering && !j.mainWait) return "等并行任务完成后联合验收，最多等 20 秒";
+  if (j.kind === "nexus" && j.state === "review" && !state.demo && !reviewSource(j)) {
+    if (j.stopRequested) return "正在停止当前环节";
+    if (j.base !== state.main) return "main 已更新，需核对测试版本";
+    return "请核对本机安装版和测试记录";
+  }
+  if (j.batch && j.state === "review") return j.passed + " 项测试通过 · " +
+    (state.installed?.sha === j.sha ? "本机已安装，可一次验收 " + j.batch.ids.length + " 项需求" : "请核对安装版本");
+  if (j.state === "waiting" && j.buildReview && !j.stopRequested)
+    return j.buildReview.files.length + " 个构建文件需要在本机确认";
+  if (repairing(j)) return repairStatus(j) + " · " + explainFailure(j.diagnostic, j).title;
+  if (j.stopRequested) return "正在停止当前环节，收尾后释放执行位。";
+  if (j.state === "cancelled") return "已退出调度，历史记录和已有产物保留。";
+  if (j.canRecoverMerge) return "旧提交已保留，可继续合并并复测";
+  if (j.mainWait && j.mainWait !== j.dependsOn)
+    return "等 " + j.mainWait + " 处理完，再把本轮改动迁移到最新 main";
+  if (j.dependsOn && has(j.state, "inbox packready staged")) {
+    const parent = state.jobs.find(x => x.id === j.dependsOn);
+    if (parent?.state === "published") return "前置需求已发布，正在准备迁移并复测";
+    if (!parent) return "前置需求已移除，可改为独立处理";
+    if (has(parent.state, "paused shelved cancelled archived error waiting"))
+      return j.dependsOn + " " + phase(parent.state, parent.kind) + "，暂缓后续合并";
+    if (j.state === "packready") return j.passed + " 项测试已通过，等 " + j.dependsOn + " 合入后再打包";
+    return j.state === "staged" ? "已通过构建，等待 " + j.dependsOn + " 合入 main 后核对" :
+      "依赖 " + j.dependsOn + "，将沿用其提交继续开发";
+  }
+  if (j.carry && has(j.state, "inbox planning")) return "保留原提交，正在准备三方合并";
+  if (j.conflicts?.length && has(j.state, "ready coding"))
+    return (j.state === "ready" ? "等待 Codex 合并" : "Codex 正在合并") + " · " + j.conflicts.length + " 个冲突文件";
+  if (has(j.state, "paused shelved") && info[j.resume]) {
+    const next = j.kind === "nexus" && j.resume === "review" && !state.demo && state.installed?.sha !== j.sha
+      ? "重新排队安装并验收" : phase(j.resume, j.kind);
+    return (j.state === "shelved" ? "已移出当前队列" : "保留在「需处理」") + " · 恢复后进入「" + next + "」";
+  }
+  if (j.kind !== "nexus" && j.state === "review") return j.summary || j.events.at(-1).msg;
+  if (state.settings.pause && has(j.state, "inbox ready verify packready staged rollback"))
+    return "调度已暂停";
+  if (j.kind === "nexus" && j.state === "inbox" && state.syncing) return "正在核对 GitHub main";
+  if (
+    j.state === "ready" && !j.dependsOn && !j.touches?.length &&
+    state.jobs.some(
+      (x) =>
+        x.project === j.project && x.area === j.area && has(x.state, "coding verify testing packready packaging"),
+    )
+  )
+    return "同一模块正在开发或验证，完成后继续";
+  if (has(j.state, "testing releasing") && j.testProgress) return testStatus(j);
+  if (has(j.state, "verify packready")) {
+    if (state.distribution?.busy) return "等待内测发布完成";
+    const pack = j.state === "packready";
+    const busy = state.jobs.filter(x => batchLead(x) && x.state === (pack ? "packaging" : "testing"));
+    const limit = (pack ? state.settings.packLimit : state.settings.testLimit) ?? 1;
+    const step = pack ? "打包" : "测试";
+    const prefix = pack ? j.passed + " 项测试通过 · " : "";
+    if (busy.length >= limit) {
+      if (busy.length === 1) return prefix + "等待 " + busy[0].id + " " + step + "完成";
+      return prefix + step + "中 " + busy.length + "/" + limit + " · " +
+        busy.map(x => x.id).join("、") + (busy.length === limit ? " 任一完成后继续" : "，等待空位");
+    }
+    return prefix + (state.buildHold || (state.syncing ? "正在核对 GitHub main" : "等待" + step));
+  }
+  if (j.state === "staged") {
+    if (j.base !== state.main) return "main 已更新，等待核对最新版本";
+    const shipping = state.jobs.find(x => has(x.state, "release releasing"));
+    if (shipping) return "等待 " + shipping.id + " 发布完成后核对 main";
+    const prior = state.jobs.find((x) => x.kind === "nexus" && x.state === "review");
+    return (j.reused?.length ? "已复用" + j.reused.join("、") + " · " : "") +
+      (prior ? "等待 " + prior.id + " 验收完成" : "已签名，正在等待安装");
+  }
+  if (j.state === "review")
+    return (
+      j.passed +
+      " 项测试通过 · " +
+      (state.demo ? "演练包已生成" : "本机 Nexus 已更新并启动")
+    );
+  if (j.state === "release") {
+    if (state.settings.pause) return "恢复调度后复测并合并 main · v" + j.number;
+    const busy = state.jobs.find(x => has(x.state, "releasing installing rollingback"));
+    if (busy) return "等待 " + busy.id + " " + ({releasing:"发布", installing:"安装", rollingback:"回退"})[busy.state] + "完成";
+    if (state.syncing) return "正在核对 GitHub main，随后复测";
+    return "已验收，等待复测并合并 main · v" + j.number;
+  }
+  if (j.state === "accepted" && j.releaseSHA && j.releaseSHA === state.main)
+    return "main 已指向发布提交，请复核版本标签";
+  if (j.state === "accepted" && j.base !== state.main)
+    return "main 已变更，需要基于最新版本重新验收";
+  return j.error ? explainFailure(j.error, j).title : j.question || eventText(j.events.at(-1));
+}
+// Keep the scheduling queue independent of the acceptance view.
+const queueGroups = [
+  ["pending", "待处理"],
+  ["active", "进行中"],
+  ["attention", "需处理"],
+  ["review", "功能验收"],
+];
+const jobTabs = [
+  ...queueGroups.slice().reverse(), ["all", "队列"],
+  ["done", "已完成"], ["shelved", "已搁置"], ["cancelled", "已取消"],
+];
+function jobGroup(j) {
+  if (j.state === "accepted" && j.error) return "attention";
+  const group = info[j.state][1];
+  return group;
+}
+function orderJobs(a, b) {
+  const group = jobGroup(a);
+  const priority = Number(!!b.priority) - Number(!!a.priority);
+  const age = group === "pending" ? Date.parse(a.created) - Date.parse(b.created)
+    : Date.parse(b.updated) - Date.parse(a.updated);
+  return (group === "review" && Number(b.state === "review") - Number(a.state === "review")) ||
+    (group !== "done" && priority) || age || a.id.localeCompare(b.id);
+}
+function reviewSource(j) {
+  if (j.kind !== "nexus" || state.demo || j.state !== "review" || !j.sha ||
+      j.base !== state.main || j.sha !== state.installed?.sha || j.stopRequested || j.committing ||
+      (j.checksum && j.checksum !== state.installed?.hash) || (j.testedSHA && j.testedSHA !== j.sha)) return null;
+  if (!j.batch) return j;
+  const rows = batchJobs(j);
+  return rows.length === j.batch.ids.length &&
+    rows.every(x => x.sha === j.sha && x.state === j.state && x.checksum === j.checksum &&
+      !x.stopRequested && !x.committing && (!x.testedSHA || x.testedSHA === x.sha) &&
+      (!x.base || x.base === state.main)) ? rows[0] : null;
+}
+function evidenceLine(j) {
+  const tests = j.passed > 0 ? '<strong>' + icon("check", 17) + esc(j.passed) + ' 项测试通过</strong>'
+    : '<small>暂无测试记录</small>';
+  return '<div class="review-facts">' + tests + '<span>' + icon("tick", 14) + '签名已核验</span><span>' +
+    icon("tick", 14) + '本机已安装</span></div>';
+}
+function reviewCard(j) {
+  const shots = j.reviewShots || [];
+  const title = j.batch ? batchJobs(j).map(x => '<span class="batch-line"><small>' +
+    esc(x.id) + '</small>' + esc(x.title) + '</span>').join("") : esc(j.title);
+  const photos = shots.slice(0,2).map((shot,i) => {
+    const caption = esc(shot.name.replace(/\.(png|jpe?g)$/i, ""));
+    const url = "/api/attachment/" + esc(j.id) + "/" + esc(shot.id);
+    return '<button type="button" class="review-thumb" title="' + caption + '" data-preview="' + url +
+      '" aria-label="放大验收截图 · ' + caption + '"><img src="' + url + '" alt="' + caption +
+      '"><span>' + caption + (i === 1 && shots.length > 2 ? " · 共 " + shots.length + " 张" : "") +
+      icon("search",13) + '</span></button>';
+  }).join("");
+  return '<article class="job acceptance-card"><div class="row"><span class="mono">' +
+    (j.batch ? j.batch.ids.length + " 项需求" : esc(j.id)) + '</span>' + badge(j) +
+    '<span class="small">' + esc(allProjects ? projectFor(j.project).name : j.area) +
+    '</span><span class="spacer"></span><small>' + time(j.updated) + '</small></div>' +
+    '<h3>' + title + '</h3>' + evidenceLine(j) +
+    (photos ? '<div class="review-thumbs" aria-label="本机验收截图">' + photos + '</div>' : '') +
+    '<div class="review-foot"><span class="small">' +
+    (shots.length ? shots.length + " 张验收截图 · 点击放大" : "本轮暂无验收截图，可打开本机应用查看") +
+    '</span><button type="button" class="btn primary" data-job="' + esc(j.id) + '" aria-label="查看并验收 ' +
+    esc(j.batch?.ids.join("、") || j.id) + '">查看并验收' + icon("right",15) + '</button></div></article>';
+}
+function reviewUpcoming(groups) {
+  const next = [...groups.active, ...groups.pending].filter(j => j.kind === "nexus" &&
+    has(j.state, "verify testing packready packaging staged installing release releasing") && !j.stopRequested);
+  const status = "暂无待验收功能";
+  if (!next.length) {
+    const waiting = groups.attention.length;
+    const target = waiting ? "attention" : groups.all.length ? "all" : groups.done.length ? "done" : "";
+    return '<div class="empty review-empty">' + icon("check",30) + '<h3>' + status + '</h3>' +
+      (target ? '<button class="btn flat" data-tab="' + target + '">' + (waiting ? "查看 " + waiting +
+      " 条需处理的需求" : target === "all" ? "查看队列" : "查看已完成") + '</button>' :
+      btn("focus","提需求","flat","plus")) + '</div>';
+  }
+  return '<div class="review-upcoming"><h3>' + status + '</h3>' +
+    next.map(j => {
+      const passed = has(j.state, "packready packaging staged installing") && j.passed && (!j.testedSHA || j.testedSHA === j.sha);
+      const detail = j.state === "packaging" ? "正在构建本机测试版" : reason(j);
+      const prefix = j.passed + " 项测试通过 · ";
+      return '<button class="job preparing" data-job="' + esc(j.id) + '"><div class="row">' +
+        '<span class="mono">' + esc(j.batch?.ids.join("、") || j.id) + '</span>' + badge(j) +
+        '<span class="spacer"></span><small>' + since(j) + '</small></div><h3>' +
+        esc(j.batch ? batchJobs(j).map(x=>x.title).join(" · ") : j.title) + '</h3>' +
+        (passed ? '<strong class="passed-tests">' + icon("check",16) + esc(j.passed) + ' 项测试通过</strong>' : "") +
+        '<small class="live-status">' + esc(passed && detail.startsWith(prefix) ? detail.slice(prefix.length) : detail) + '</small></button>';
+    }).join("") + '</div>';
+}
+function renderJobs() {
+  const q = $("search").value.trim().toLowerCase();
+  $("scope").setAttribute("aria-pressed", allProjects);
+  $("scope").textContent = allProjects ? "返回本项目" : "全部项目";
+  const groups = {archived: []};
+  for (const [key] of jobTabs) if (key !== "all") groups[key] = [];
+  for (const j of state.jobs) {
+    if (!allProjects && j.project !== selected) continue;
+    if (!batchLead(j) && j.state !== "published") continue;
+    if (q && ![j.id, j.title, projectFor(j.project).name, j.request, j.area, ...j.feedback,
+      ...(j.state === "published" ? [] : batchJobs(j).flatMap(x => [x.id, x.title, x.request, x.area, ...x.feedback,
+        ...(x.attachments || []).map(file => file.name)])),
+      ...(j.attachments || []).map(file => file.name)].join(" ").toLowerCase().includes(q)) continue;
+    groups[jobGroup(j)].push(j);
+  }
+  const empty = !q && tab === "all" && !Object.values(groups).some(list => list.length);
+  groups.all = queueGroups.flatMap(([key]) => tab === "all" ? groups[key].sort(orderJobs) : groups[key]);
+  const [bucket, step] = tab.split("/");
+  const steps = new Map();
+  if (has(bucket, "all pending active")) {
+    const source = bucket === "active" ? groups.active : groups.pending;
+    for (const j of source) {
+      const name = taskPhase(j);
+      if (!steps.has(name)) steps.set(name, []);
+      steps.get(name).push(j);
+    }
+    if (step && !steps.has(step)) steps.set(step, []);
+  }
+  const parent = bucket === "active" ? "active" : "pending";
+  $("filters").innerHTML = jobTabs
+    .map(([k, v]) => {
+      const n = groups[k].length;
+      return (
+        '<button data-tab="' +
+        k +
+        '" class="' +
+        (bucket === k ? "active" : "") +
+        '" aria-pressed="' +
+        (bucket === k) +
+        '">' +
+        (k === "review" && !allProjects && selected !== "nexus" ? "待验收" : v) +
+        '<b class="' +
+        (n ? "" : "zero") +
+        '">' +
+        n +
+        "</b></button>"
+      );
+    })
+    .join("") + (steps.size ? '<div class="phase-counts">' +
+      [...steps].map(([name, list]) => '<button data-tab="' +
+        parent + "/" + esc(name) +
+        '" aria-pressed="' + (name === step) + '">' + esc(name) + '<b>' +
+        list.length + '</b></button>').join("") + '</div>' : "");
+  $("archives").classList.toggle("selected", tab === "archived");
+  const visible = tab === "all" ? groups.all : (step ? steps.get(step) : groups[tab]).sort(orderJobs);
+  const cleared = tab === "all" && !empty && !q;
+  const showDone = tab === "all" && groups.done.length > 0;
+  if (tab === "review" && !q && !visible.length && (selected === "nexus" || allProjects)) {
+    $("jobs").innerHTML = reviewUpcoming(groups);
+    updateTimers();
+    return;
+  }
+  $("jobs").innerHTML =
+    (tab === "archived"
+      ? '<div class="row"><h3>已归档</h3><span class="spacer"></span>' +
+        btn("back", "返回队列", "flat") +
+        "</div>"
+      : "") +
+    (visible.length
+      ? visible
+          .map(
+            (j) => tab === "review" && reviewSource(j) ? reviewCard(j) :
+              '<button class="job" data-job="' +
+              j.id +
+              '"><div class="row"><span class="mono">' +
+              (j.batch && j.state !== "published" ? j.batch.ids.length + " 项需求" : j.id) +
+              "</span>" +
+              badge(j) +
+              (j.attachments?.length ? '<span class="attachment-count" title="附件">' + icon("clip",13) + j.attachments.length + '</span>' : "") +
+              (j.priority
+                ? '<span class="priority">' + icon("flag", 14) + "</span>"
+                : "") +
+              '<span class="small wide">' +
+              esc(j.batch && j.state !== "published" ? "同一测试版" : j.area) +
+              '</span><span class="spacer"></span><span class="small">' +
+              since(j) +
+              "</span>" +
+              icon("chevron", 15) +
+              "</div>" + (allProjects ? '<div class="project-name">' + esc(projectFor(j.project).name) + '</div>' : "") + "<h3>" +
+              (j.batch && j.state !== "published" ? batchJobs(j).map(x => '<span class="batch-line"><small>' +
+                esc(x.id) + '</small>' + esc(x.title) + '</span>').join("") : esc(j.title)) +
+              "</h3><small" + (has(j.state, "release releasing testing") ? ' class="live-status"' : "") + ">" +
+              esc(reason(j)) +
+              "</small></button>",
+          )
+          .join("")
+      : '<div class="empty"><svg viewBox="0 0 70 56" width="70" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 33 18 12h34l10 21v13H8z" fill="var(--mint)"/><path d="M20 34V6h30v28" fill="var(--paper)"/><path d="M26 14h18m-18 6h13M8 32h17l4 6h12l4-6h17v15H8z" fill="var(--mint)"/></svg><h3>' +
+        (empty ? "还没有需求" : cleared ? "队列已清空" : q ? "没有匹配的需求" : "这里暂时没有任务") +
+        "</h3><p>" +
+        (empty
+          ? "写下第一条需求，开始跟进当前项目。"
+          : showDone ? (q ? "「已完成」中有匹配的需求。" : "已完成的需求保留在「已完成」中。")
+          : cleared ? "当前没有需要跟进的需求。" : "换个筛选条件试试。") +
+        "</p>" +
+        (showDone ? '<button class="btn flat" data-tab="done">查看已完成</button>'
+          : empty || cleared ? btn("focus", empty ? "写第一条需求" : "写新需求", "flat", "plus")
+          : btn("back", q ? "清除搜索并返回队列" : "返回队列", "flat")) +
+        "</div>");
+  updateTimers();
+}
+function prefs() {
+  let d = $("prefs"),
+    s = state.settings;
+  const limits = [["limit", "Codex 开发"], ["testLimit", "自动测试"], ["packLimit", "本机打包"]]
+    .map(([key, label]) => '<label>' + label + '<select id="' + key + '">' +
+      [1, 2, 3, 4].map(n => '<option value="' + n + '"' + (s[key] === n ? " selected" : "") +
+        '>' + n + ' 项</option>').join("") + '</select></label>').join("");
+  d.innerHTML =
+    '<div class="row dialog-head"><h2 id="pref-title">调度设置</h2><span class="spacer"></span>' +
+    closeBtn +
+    '</div><div class="dialog-body"><h4>同时运行上限</h4><div class="parallel-limits">' + limits +
+    '</div><p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p>' +
+    '<section><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p></section><section><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p><p class="small rule">每次调用使用本机 Codex 登录额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section><section class="small">main · ' +
+    esc(state.main.slice(0, 8)) +
+    "　可用空间 " +
+    state.free +
+    ' GB</section><details class="setup-extra"><summary>全局项目偏好</summary><label class="stack">新项目默认继承，可在项目偏好中关闭<textarea id="defaultPrefs" class="field" rows="4" maxlength="1200">' + esc(state.onboarding?.defaults) + '</textarea></label></details><div class="actions">' +
+    btn("save", "保存", "primary") +
+    btn("pauseAll", s.pause ? "恢复调度" : "暂停调度") +
+    "</div></div>";
+  d.showModal();
+}
+function example() {
+  let d = $("prefs");
+  const examples = {
+    manual: ["跟进本周项目交付，记录客户反馈和剩余问题。"],
+    work: ["根据下面的会议记录，整理关键决定、待办、负责人和时间。缺失信息标记为待确认。"],
+    dev: ["在 README 增加本地启动、验证流程和常见问题，保留原有内容。"]
+  }[currentProject().kind] || [
+    "在设置的支持页增加「复制版本信息」按钮。复制完成后给出提示，保留现有的检查更新入口。",
+    "修复快速添加输入框在中文输入法选词时按回车误提交的问题。选词完成后再次按回车才提交。",
+    "网页收藏记录支持按标题搜索，找不到结果时可一键清空搜索条件。",
+  ];
+  d.innerHTML =
+    '<div class="row dialog-head"><h2 id="pref-title">选择一个需求示例</h2><span class="spacer"></span>' +
+    closeBtn +
+    '</div><div class="dialog-body"><p class="small">示例会填入输入框，编辑后再提交。</p><section>' +
+    examples
+      .map(
+        (t, i) =>
+          '<button class="job" data-sample="' + i + '">' + esc(t) + "</button>",
+      )
+      .join("") +
+    "</section></div>";
+  d.showModal();
+}
+function previousConversations(j) {
+  if (state.demo || (j.kind !== "nexus" && !j.sessions)) return "";
+  const currentStage = state.running.includes(j.id) && has(j.state, "planning coding") &&
+    j.events.at(-1)?.msg.startsWith("已关联 Codex");
+  const rows = [...(j.sessions || [])].reverse().map((entry, index) =>
+    '<div class="thread-row" data-thread="' + esc(entry.id) + '">' +
+    '<div><b>' + esc(entry.phase) + '</b> · ' +
+    (currentStage && index === 0 ? '<span class="accent">执行中</span>' : time(entry.at)) +
+    '<br><code title="' + esc(entry.id) + '">' + esc(entry.id.slice(0, 8) + "…" + entry.id.slice(-6)) +
+    '</code></div>' + btn("conversation", "在 Codex 打开", "", "up") +
+    btn("copyThread", "复制 ID", "flat") + "</div>"
+  );
+  if (j.legacyRounds)
+    rows.push('<p class="small">早期 ' + j.legacyRounds +
+      ' 轮使用临时会话，原始需求、补充和执行记录已保留。</p>');
+  else if (!rows.length && has(j.state, "planning coding inbox ready"))
+    rows.push('<p class="small">会话启动后，这里会显示打开入口。</p>');
+  if (!rows.length) return "";
+  return rows.join("") + (j.sessions?.length
+    ? '<p class="small">' + (currentStage ? "Codex 显示可能延迟，运行状态以本卡为准。" : "") +
+      "请在本卡补充需求，调度器会接着处理。</p>" : "");
+}
+function conversations(j) {
+  if (j.sessions?.length && !j.conversation) return previousConversations(j);
+  if (state.demo || j.kind === "manual") return "";
+  const entry = j.conversation || j.sessions?.at(-1);
+  if (!entry)
+    return has(j.state, "planning coding inbox ready")
+      ? '<p class="small">开始处理后，所有环节共用一个对话。</p>' : "";
+  const active = state.running.includes(j.id) && has(j.state, "planning coding");
+  const status = active ? (j.state === "planning" ? "拆解中" : "执行中") : info[j.state]?.[0];
+  const note = has(j.state, "paused shelved cancelled archived") || j.stopRequested ? "" :
+    j.chatError ? "记录暂未同步，将自动重试。" :
+    j.chatPending?.length ? "正在同步进度。" : "";
+  const previous = (j.priorConversations || []).slice().reverse().map(old =>
+    '<div class="thread-row" data-thread="' + esc(old.id) + '"><div>原对话 · ' +
+    esc(old.id.slice(0, 8) + "…" + old.id.slice(-6)) + '</div>' +
+    btn("conversation", "打开原对话", "", "up") + btn("copyThread", "复制 ID", "flat") + '</div>').join("");
+  return '<div class="thread-row" data-thread="' + esc(entry.id) + '">' +
+    '<div><b>' + esc(j.id) + '</b> · <span class="accent">' + esc(status) + '</span>' +
+    '<br><code title="' + esc(entry.id) + '">' + esc(entry.id.slice(0, 8) + "…" + entry.id.slice(-6)) +
+    '</code></div>' + btn("conversation", "在 Codex 打开", "", "up") +
+    btn("copyThread", "复制 ID", "flat") + "</div>" +
+    '<p class="small">' + note + "补充、开发和验收都在这条对话中跟踪。请在本卡提交反馈和验收决定。" +
+    (active ? "运行状态以本卡为准。" : "") + "</p>" + previous;
+}
+function stoppedStage(j) {
+  if (j.repairInfo) return j.repairInfo.stage;
+  if (j.resume === "verify") {
+    // Testing and packaging share one retry point. Older records may lack the stage event.
+    const last = [...j.events].reverse().find(e => active(e.state))?.state;
+    if (last === "testing" || last === "packaging") return last;
+    return j.passed && /打包|编译|compil/i.test(j.error) ? "packaging" : null;
+  }
+  return { inbox:"planning", ready:"coding", staged:"installing", rollback:"rollingback" }[j.resume];
+}
+
+// Stage labels describe the workflow, not a percentage or an estimate of work done.
+function stageTrack(j) {
+  if (has(j.state, "archived cancelled shelved paused") || j.stopRequested) return "";
+  const nexus = j.kind === "nexus", manual = j.kind === "manual";
+  let stage = j.state;
+  if (stage === "error") stage = stoppedStage(j);
+  if (stage === "waiting")
+    stage = [...j.events].reverse().find(e => has(e.state, "planning coding"))?.state;
+  const steps = manual
+    ? [["待处理", "todo"], ["跟进", "doing"]]
+    : [[j.carry || j.plannedDependent ? "迁移" : "拆解", "inbox planning"],
+       [j.conflicts?.length ? "合并" : j.kind === "work" ? "撰写" : "开发", "ready coding"]];
+  if (nexus) {
+    steps.push(["测试", "verify testing"], ["打包", "packready packaging"]);
+    if (!state.demo) steps.push(["安装", "staged installing"]);
+  }
+  steps.push(["验收", "review done"]);
+  if (nexus && !state.demo && has(stage, "review accepted release releasing published"))
+    steps.push(["合并", "accepted release releasing published"]);
+  const at = steps.findIndex(([, states]) => has(stage, states));
+  if (at < 0) return "";
+  const complete = has(j.state, "done published");
+  return '<ol class="stage-track" aria-label="处理阶段">' +
+    steps.map(([label], i) => {
+      const done = complete || i < at, here = !complete && i === at;
+      return '<li' + (done ? ' class="passed"' : here ? ' aria-current="step"' : "") + '>' +
+        (done ? icon("tick", 12) : "") + label + '</li>';
+    }).join("") + '</ol>';
+}
+
+function progressLine(j, installed) {
+  const s = j.state;
+  if (j.stopRequested) return reason(j);
+  if (j.committing) return (s === "releasing" ? "正在核对并推送正式版本" : "正在替换本机应用") + "，此时不能中断。";
+  if (repairing(j)) return explainFailure(j.diagnostic, j).title + "，" + detailStatus(j) + "。";
+  if (j.canRecoverMerge || j.carry && has(s, "inbox planning ready coding") || j.dependsOn && s === "inbox")
+    return reason(j);
+  if (s === "planning") return j.plannedDependent ? "正在准备关联需求的代码。" : "正在梳理需求，准备执行步骤和验收要点。";
+  if (s === "coding") return (j.steps.length ? "已拆解为 " + j.steps.length + " 步，" : "") +
+    (j.kind === "work" ? "正在撰写交付文稿。" : "正在开发并检查改动。");
+  if (s === "releasing" || s === "testing" && j.testProgress) return reason(j);
+  if (s === "testing" && j.batch && !j.sha) return "正在最新 main 的本地副本中合并各条需求。";
+  if (s === "testing") return j.priorBuild ? "正在核对新提交的测试和构建输入。" : "本轮开发已提交到本地分支，正在运行自动测试。";
+  if (s === "packaging") return j.passed + " 项自动测试通过，正在构建测试版。";
+  if (s === "installing") return "测试包已通过签名校验，正在备份并更新本机应用。";
+  if (s === "waiting") return j.buildReview ? "已完成修改，授权后继续自动测试与构建。" : "正在等待你的回复，补充后继续。";
+  if (s === "review") {
+    if (j.kind !== "nexus") return j.kind === "dev" ? "改动已保存，等待你测试和验收。尚未合并或推送。" : "已提交交付内容，等待验收。";
+    return (j.reused?.length ? "已复用" + j.reused.join("、") + "。" : "") + j.passed + " 项自动测试通过，签名已核验。" +
+      (state.demo ? "演练包已生成。" : installed ? "本机已安装并启动此版本。" : "当前安装的是其他版本。");
+  }
+  if (has(s, "release verify packready staged")) return reason(j);
+  if (s === "accepted") return state.demo ? "演练验收通过，未推送 main。" :
+    j.error ? "已验收，合并结果需要核对。" : "已通过人工验收，尚未推送 main。";
+  if (s === "published") return "已核实远端 main 和版本标签 v" + j.number + "。";
+  if (s === "doing") return "正在手动跟进，可随时记录进展。";
+  if (s === "todo") return "已保存需求，等待开始跟进。";
+  if (s === "done") return "已通过人工验收。";
+  if (s === "archived") return j.error ? detailStatus(j) : "已归档，保留需求和执行记录。";
+  if (s === "error") {
+    const last = stoppedStage(j);
+    return last ? phase(last, j.kind).replace(/中$/, "") + "环节已停止。" : detailStatus(j);
+  }
+  return detailStatus(j);
+}
+
+function fold(key, title, content, meta = "") {
+  if (!content) return "";
+  return '<details class="detail-fold" data-fold="' + key + '"><summary>' + title +
+    (meta ? '<small>' + esc(meta) + '</small>' : "") + '</summary><div class="fold-body">' + content + '</div></details>';
+}
+
+// Older queues have no origin. Only recognize known transitions, never rewrite the log.
+const oldCommands = new Set([
+  "需求已保存", "已开始处理", "已重新排队", "已恢复", "已恢复。继续后将重新安装",
+  "已补充要求，沿用当前任务", "已调整优先级", "已归档并停止调度", "已请求同步此需求到本项目 Notion",
+  "已请求回退，撤销该候选的验收", "已请求重新安装，重新验收", "已人工验收，任务完成",
+  "已人工验收。尚未推送 main", "已授权推送该提交，正在等待发布复核", "保留原工作目录，从最新 main 重新实现并验收",
+]);
+const oldSteps = [
+  "Codex 正在", "Codex · ", "已关联 Codex ", "准备独立需求分支", "创建 main 源码副本",
+  "已准备独立工作目录", "已拆解", "改动已提交到本地需求分支", "正在运行全部 Nexus 自动测试",
+  "自动测试通过", "测试或编译失败。交给 Codex", "本机验收包已通过签名校验", "备份并更新本机",
+  "备份签名已核验", "本机 Nexus 已更新并启动", "需要处理 · ", "有一项需要补充", "需要补充信息",
+  "需要补充要求", "服务中断。", "文稿已保存", "已检查 Git 差异", "等待安装期间 main 更新",
+  "基线变更与原改动冲突", "原改动已完整应用", "正在恢复上一安装版", "已回退并暂停调度",
+  "正在核对验收记录", "正式版本已准备", "正式发布未完成", "发布复测", "已核实远端 main",
+];
+function historySource(j, i) {
+  const {origin, msg, state} = j.events[i];
+  if (origin) return ["local", "notion", "auto"].includes(origin) ? origin : "unknown";
+  if (msg === "已从 Notion 接收") return "notion";
+  if (j.kind === "manual" && has(state, "todo doing review")) return "manual";
+  if (oldCommands.has(msg) || /^已请求(暂停|搁置|取消)，等待当前环节停止$/.test(msg)) return "manual";
+  if (msg === "保留原版本，尝试将改动带到最新 main")
+    return j.events[i + 1]?.msg === "等待安装期间 main 更新，已安排迁移并复测" ? "auto" : "unknown";
+  if (/^(已暂停|已搁置，从当前队列移出|已取消需求，保留历史和已有产物)$/.test(msg)) {
+    const previous = j.events[i - 1];
+    if (previous?.msg.endsWith("，等待当前环节停止")) return "auto";
+    return previous && !active(previous.state) ? "manual" : "unknown";
+  }
+  return oldSteps.some(prefix => msg.startsWith(prefix)) ? "auto" : "unknown";
+}
+
+function historyText(e, previous, source) {
+  const from = e.fromState ?? previous?.state;
+  let text = eventText(e);
+  if (e.operation === "resume" || (!e.origin && ["已重新排队", "已恢复"].includes(text))) {
+    const verb = {paused:"继续任务", shelved:"恢复搁置的任务", error:"重试当前环节", archived:"从归档恢复"}[from];
+    if (verb) text = verb + (text === "已重新排队" ? "，已重新排队" : "");
+  }
+  if (e.operation === "note") text = "记录进展 · " + text;
+  if (e.operation === "deliver") text = "提交验收 · " + text;
+  if (source === "notion" && text !== "已从 Notion 接收") text = "Notion · " + text;
+  return text;
+}
+
+function autoSummary(events) {
+  const latest = events.at(-1);
+  if (latest.msg.startsWith("本机 Nexus 已更新并启动")) {
+    const tested = events.findLast(e => e.state === "packaging")?.msg.match(/^自动测试通过 (\d+) 项/);
+    return (tested ? tested[1] + " 项测试通过，" : "") + "已安装并启动 Nexus";
+  }
+  if (latest.msg.startsWith("已关联 Codex ")) return "Codex 正在执行";
+  if (latest.msg.startsWith("改动已提交到本地需求分支")) return "改动已提交到本地分支";
+  return eventText(latest);
+}
+
+function historyBatch(batch) {
+  const {events, rows, key} = batch;
+  if (rows.length === 1) return rows[0];
+  const latest = events.at(-1);
+  return '<details class="history-batch" data-origin="auto" data-fold="auto-' + key + '">' +
+    '<summary class="history-row" data-origin="auto"><time title="' + esc(latest.at) + '">' +
+    esc(latest.at.slice(11, 19)) + '</time><span class="history-label">自动</span><span>' +
+    esc(autoSummary(events)) + '</span><small>' + rows.length + ' 条</small></summary>' +
+    '<div class="history-steps">' + rows.reverse().join("") + '</div></details>';
+}
+
+function historyFold(j, selected) {
+  const labels = {all:"全部", manual:"手动", auto:"自动", unknown:"未知"};
+  const counts = {all:j.events.length, manual:0, auto:0, unknown:0};
+  const batches = [];
+  j.events.forEach((e, i) => {
+    const source = historySource(j, i);
+    const group = source === "local" || source === "notion" ? "manual" : source;
+    counts[group]++;
+    // The first event's revision stays stable as the queue appends and trims history.
+    if (group !== "auto" || batches.at(-1)?.group !== "auto") {
+      const key = (j.rev ?? j.events.length) - j.events.length + i + 1;
+      batches.push({group, key, events:[], rows:[]});
+    }
+    const batch = batches.at(-1);
+    batch.events.push(e);
+    const hint = {local:"本机指令", notion:"Notion 指令", manual:"手动操作", auto:"自动执行", unknown:"来源无法确认"}[source];
+    batch.rows.push('<div class="history-row" data-origin="' + group + '"><time title="' + esc(e.at) + '">' +
+      esc(e.at.slice(11, 19)) + '</time><span class="history-label" title="' + hint +
+      (e.origin ? "" : "（根据旧记录判断）") + '">' + labels[group] + '</span><span>' +
+      esc(historyText(e, j.events[i - 1], source)) + '</span></div>');
+  });
+  const groups = Object.keys(labels).filter(k => counts[k]);
+  if (!groups.includes(selected)) selected = "all";
+  const caption = k => labels[k] + " " + counts[k];
+  const controls = groups.map(k => '<button type="button" data-history-filter="' + k +
+    '" aria-pressed="' + (selected === k) + '">' + caption(k) + '</button>').join("");
+  return fold("history", "执行记录",
+    '<div class="history-filters" role="group" aria-label="按操作来源筛选">' + controls +
+    '</div><div class="history" data-view="' + selected + '">' + batches.reverse().map(historyBatch).join("") + '</div>' +
+    (j.events.some(e => !e.origin) ? "<small>旧记录按操作内容判断来源，无法判断的标为未知。</small>" : ""),
+    groups.slice(1).map(caption).join(" · "));
+}
+
+function excerpt(key, text, label) {
+  if (!text) return "";
+  return '<div class="excerpt" data-excerpt="' + key + '"><p id="text-' + key + '">' + esc(text) +
+    '</p><button type="button" hidden aria-controls="text-' + key + '" aria-expanded="false" data-more="' + label +
+    '">展开' + label + '</button></div>';
+}
+
+function measureExcerpts() {
+  for (const box of $("detail").querySelectorAll("[data-excerpt]")) {
+    const text = box.querySelector("p");
+    const button = box.querySelector("button");
+    button.hidden = !box.classList.contains("expanded") && text.scrollHeight <= text.clientHeight + 1;
+  }
+}
+new ResizeObserver(measureExcerpts).observe($("detail"));
+$("detail").addEventListener("click", e => {
+  const filter = e.target.closest("[data-history-filter]");
+  if (filter) {
+    const panel = filter.closest('[data-fold="history"]');
+    panel.querySelector(".history").dataset.view = filter.dataset.historyFilter;
+    for (const item of panel.querySelectorAll("[data-history-filter]"))
+      item.setAttribute("aria-pressed", item === filter);
+    return;
+  }
+  const button = e.target.closest("[data-more]");
+  if (!button) return;
+  const expanded = button.parentElement.classList.toggle("expanded");
+  button.setAttribute("aria-expanded", expanded);
+  button.textContent = (expanded ? "收起" : "展开") + button.dataset.more;
+  if (!expanded && button.parentElement.dataset.excerpt === "request") $("detail").scrollTop = 0;
+});
+
+function reviewGallery(j) {
+  const shots = j.reviewShots || [];
+  if (!shots.length) return "";
+  const captions = shots.map(shot => shot.name.replace(/\.(png|jpe?g)$/i, ""));
+  const urls = shots.map(shot => "/api/attachment/" + j.id + "/" + shot.id);
+  return '<div class="review-gallery"><div class="review-tabs" role="group" aria-label="切换验收截图">' +
+    shots.map((shot,i) => '<button type="button" aria-pressed="' + (i === 0) + '" data-shot="' +
+      esc(urls[i]) + '">' + esc(captions[i]) + '</button>').join("") +
+    '</div><button type="button" class="review-photo" data-preview="' + esc(urls[0]) + '" title="' +
+    esc(captions[0]) + '" aria-label="放大验收截图"><img alt="' + esc(captions[0]) +
+    '" src="' + esc(urls[0]) + '"></button></div>';
+}
+
+function renderDetail(force = false) {
+  const j = activeJob();
+  if (!j) return $("detail").close();
+  const project = projectFor(j.project), nexus = j.kind === "nexus", manual = j.kind === "manual";
+  const s = j.state, d = $("detail");
+  const group = batchJobs(j), grouped = !!j.batch && s !== "published";
+  const canSplit = grouped && !j.accepted && !j.releaseSHA && has(s, "verify packready staged review paused error");
+  const installed = state.installed?.sha === j.sha && !!j.sha && (!j.checksum || state.installed?.hash === j.checksum);
+  const proof = reviewSource(j);
+  const verifying = s === "accepted" && j.releaseSHA && j.releaseSHA === state.main;
+  const dependency = j.dependsOn && (state.jobs.find(x => x.id === j.dependsOn) ||
+    {id:j.dependsOn, state:"cancelled", removed:true});
+  const stale = nexus && !dependency && j.base && state.main && j.base !== state.main && !verifying && !has(s, "published cancelled archived");
+  const progress = progressLine(j, installed);
+  const prior = s === "staged" && state.jobs.find(x => x.kind === "nexus" && x.state === "review");
+  const join = j.canBatch && prior?.canBatch && prior.sha === state.installed?.sha;
+  const included = !grouped && nexus && j.autoRebases && s === "review" ? state.jobs.filter(x =>
+    x.kind === "nexus" && x.state === "published" && x.releaseSHA === j.base && x.updated >= j.created) : [];
+  const signature = [
+    proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
+    j.taskDir, j.link?.page, j.export, project.binding?.enabled, state.main, state.nextVersion, state.issue, state.installed?.sha,
+    state.running.includes(j.id), state.settings.pause, progress, prior?.id, prior?.rev, join, dependency?.state,
+  ].join(":");
+  if (signature === lastDialog && !force) return;
+  const scroll = force ? 0 : d.scrollTop;
+  const field = force ? null : $("feedback");
+  const selection = field && field === document.activeElement ? [field.selectionStart, field.selectionEnd] : null;
+  const open = force ? [] : [...d.querySelectorAll("[data-fold][open]")].map(el => el.dataset.fold);
+  const expanded = force ? [] : [...d.querySelectorAll(".excerpt.expanded")].map(el => el.dataset.excerpt);
+  lastDialog = signature;
+  const list = arr => arr?.length ? "<ol>" + arr.map(t => "<li>" + esc(t) + "</li>").join("") + "</ol>" : "";
+  const section = (title, html) => html ? "<section><h4>" + title + "</h4>" + html + "</section>" : "";
+  const actions = buttons => buttons ? '<div class="actions">' + buttons + "</div>" : "";
+  const uploads = typeof intake === "undefined" ? null : intake;
+  const inputEnabled = !j.stopRequested && (!grouped || canSplit) && has(s, "waiting review accepted paused error ready inbox todo doing");
+  const tracking = manual && has(s, "todo doing");
+  const feedback = has(s, "review accepted");
+  const prompt = grouped ? "单独反馈 · " + j.id : tracking ? "进展与交付说明" : s === "waiting" ? "补充说明" : feedback ? "需要调整" : "补充需求";
+  const composer = inputEnabled ? '<div class="reply-compose"><textarea maxlength="8000" rows="2" class="field" id="feedback" aria-label="' +
+    prompt + '" placeholder="' + (tracking ? "写下最新进展或交付说明" : s === "waiting" ? "在这里回答上面的问题" : "写下补充说明或修改要求") +
+    (uploads ? "，也可拖入文件或粘贴截图…" : "…") + '">' + esc(field?.value || "") +
+    '</textarea><div id="feedback-files" aria-live="polite" hidden></div>' +
+    actions((uploads?.choose("feedback") || "") + (tracking
+      ? btn("note", "记录进展") + btn("deliver","提交验收","primary")
+      : btn("feedback", grouped ? "拆分并退回 " + j.id : feedback ? "打回修改" : "补充并继续", s === "waiting" ? "primary" : ""))) + "</div>" : "";
+
+  // Keep the decision, its context and its control together. Maintenance actions are secondary.
+  let title = "", body = "", controls = "", reply = "", more = "", taskActions = "";
+  const canReview = s === "review" && !stale && (!nexus || state.demo || !!proof);
+  if (j.stopRequested || j.committing) {
+    // No other action is safe until this worker finishes.
+  } else if (nexus && s === "waiting" && j.buildReview) {
+    title = "需要你授权构建改动";
+    body = list(j.buildReview.files) +
+      fold("buildDiff", "查看构建差异", "<pre>" + esc(j.buildReview.preview) + "</pre>") +
+      '<p class="small">只授权列出的改动。构建安装后仍需你验收，通过后才自动合并 main。</p>';
+    controls = btn("approveBuild", "授权并继续", "primary", "check") + btn("worktree", "查看工作树", "", "folder");
+  } else if (j.canRecoverMerge) {
+    title = "继续合并已有改动";
+    body = "<p>从原提交恢复。Git 先合并可兼容的改动，剩余文本冲突交给 Codex 处理，完成后重新测试。</p>";
+    controls = btn("recoverMerge", "恢复改动并合并", "primary", "refresh");
+  } else if (s === "waiting") {
+    title = "需要你补充";
+    body = '<p>' + esc(j.question || "请补充执行所需的信息。") + '</p>';
+    if (nexus && /权限|允许修改|允许范围|构建环节处理|打包配置/.test(j.question)) {
+      title = "可以按当前权限继续";
+      body = "<p>保留原需求和记录。涉及构建脚本时，会先列出改动供你确认。</p>" +
+        fold("oldQuestion", "查看上次提示", body);
+      controls = btn("retryPolicy", "按新规则继续", "primary", "play");
+    } else reply = composer;
+  } else if (s === "error") {
+    title = "需要你处理";
+    body = failureNotice(j.error || "请检查当前任务后重试。", j);
+  } else if (dependency && has(s, "inbox packready staged") && has(dependency.state, "paused shelved cancelled archived")) {
+    title = "前置需求已暂停或退出";
+    body = "<p>可继续等待，或只将本需求的改动迁移到 main。</p>";
+    controls = btn("detachDependency", "改为独立处理", "primary", "refresh");
+  } else if (j.mainWait) {
+    if (s === "staged" && stale) more += btn("rebase", "立即更新并核对", "", "refresh");
+  } else if (stale && has(s, "review accepted staged")) {
+    title = "需要你确认更新";
+    body = "<p>保留原版本，迁移后核对构建输入，按需复测和打包。更新后需要重新验收。</p>";
+    controls = btn("rebase", "更新并复测", "primary", "refresh");
+  } else if (prior && !dependency) {
+    title = "需要你先处理上一条需求";
+    body = "<p>" + esc(prior.id + " · " + prior.title) + "</p>";
+    controls = '<button type="button" class="btn primary" data-job="' + esc(prior.id) + '">查看待验收需求</button>';
+  } else if (s === "review" && !canReview) {
+    title = installed ? "需要核对验收记录" : "需要你确认重新安装";
+    body = installed ? "<p>测试记录或联合验收成员有变化，请重新核对版本。</p>" :
+      "<p>本机已切换到其他版本。请重新安装这条需求的测试版，再进行验收。</p>";
+    controls = installed ? btn("sync","同步 main","primary","refresh") : btn("reinstall", "重新安装并验收", "primary", "box");
+  } else if (canReview) {
+    title = "需要你验收";
+    if (nexus) controls += btn("launch", state.demo ? "打开演练版" : "打开本机 Nexus", "", "play");
+    if (j.document) body += fold("deliverable", "查看交付文稿", "<pre>" + esc(j.document) + "</pre>");
+    if (!nexus && j.taskDir) controls += btn("worktree", "交付目录", "", "folder");
+    if (nexus) {
+      if (proof) {
+        title = grouped ? "联合验收 · " + group.length + " 项需求" : "功能验收";
+        body += evidenceLine(proof);
+        body += proof.reviewShots?.length ? reviewGallery(proof) :
+          '<p class="no-proof">本轮暂无验收截图，可打开本机 Nexus 查看。</p>';
+      }
+      if (included.length) body += '<p class="small">基于 ' + esc(included.map(x=>x.id).join("、")) +
+        ' 合入后的版本。本次只提交 ' + esc(j.id) + '。</p>';
+      if (!proof) body += fold("reviewChecks", "验收说明", list(j.checks));
+    } else body += j.checks.length ? list(j.checks) : "<p>请检查交付内容，确认是否满足需求。</p>";
+    if (nexus && !state.demo) {
+      const number = j.releaseSHA ? j.number : state.nextVersion;
+      if (number && !state.issue) {
+        body += '<p class="small">验收后' + (state.settings.pause ? "待调度恢复，" : "") +
+          '复测，通过后推送至 GitHub main 并创建标签 <b>v' + esc(number) + '</b>。</p>';
+        controls += btn("accept", grouped ? "全部通过并合并 main" : "验收通过并合并 main", "primary", "check");
+      } else {
+        body += '<p>暂时无法确定正式版本号，请先同步 main。</p>';
+        controls += btn("sync", "同步 main", "primary", "refresh");
+      }
+    } else {
+      if (j.workflow) body += '<p class="small">' + esc(deliveryCopy(j.workflow.delivery)) + '</p>';
+      controls += btn("accept", "验收通过", "primary", "check");
+    }
+  } else if (s === "accepted") {
+    if (!state.demo) {
+      title = verifying ? "需要核对版本标签" : j.error ? "合并未完成" : "需要你确认合并";
+      body = verifying ? "<p>远端 main 已指向此版本，复核时不会重复提交。</p>" :
+        j.error ? failureNotice(j.error, j) : "<p>此验收记录尚未发布。确认后会复测并合并 main。</p>";
+      controls = btn("prepare", verifying ? "复核发布" : j.error ? "重试合并" : "合并 main", "danger", "git");
+    }
+  } else if (has(s, "paused shelved")) {
+    title = "由你决定何时继续";
+    if (j.question) body += '<p>' + esc(j.question) + '</p>';
+  } else if (tracking) {
+    title = s === "todo" ? "开始跟进" : "记录进展或提交验收";
+    if (s === "todo") controls = btn("begin", "开始跟进", "primary", "play");
+    else reply = composer;
+  } else if (s === "archived") {
+    more += btn("restore", "恢复需求");
+  }
+  if (has(s, "error paused shelved") && !j.stopRequested && !j.committing) {
+    const label = j.resume === "staged" ? "按现有安装版重试"
+      : s === "error" ? (/thread\/resume.*already has an active writer|^Codex 原对话/i.test(j.error) ? "接续处理" : "重试当前环节")
+      : s === "shelved" || has(j.resume, "waiting review accepted todo doing") ? "恢复需求" : "继续执行";
+    if (nexus && s === "error" && j.repairInfo) {
+      controls += btn("repair", "交给 Codex 返修", "primary", "code") + btn("resume", "用原代码复测", "", "refresh");
+    } else {
+      controls += btn("resume", label, "primary", "play");
+    }
+  }
+  if (nexus && has(s, "review accepted published staged")) {
+    if (join) more += btn("joinReview", "与 " + prior.id + " 一起验收", "", "box");
+    if (!canReview && (installed || state.demo))
+      more += btn("launch", state.demo ? "打开演练版" : "打开本机 Nexus", "", "play");
+    more += btn("reveal", "查看构建包", "", "folder");
+    if (!state.demo && has(s, "review accepted")) {
+      if (installed) more += btn("rollback", "回退上一版", "danger", "refresh");
+      if (!stale && (installed || s !== "review")) more += btn("reinstall", "重新安装并验收", "", "box");
+    }
+  }
+  if (project.binding?.enabled && !j.link?.page && !j.export)
+    more += btn("requestLink", "同步到项目 Notion", "", "up");
+  if (!grouped && has(s, "inbox ready verify packready todo doing"))
+    more += btn("priority", j.priority ? "取消优先" : "优先处理", "", "flag");
+  if (!grouped && nexus && j.base && has(s, "review accepted error paused ready verify packready waiting"))
+    more += btn("refresh", "基于最新 main 重做", "", "refresh");
+  if (!grouped && has(s, "inbox ready verify packready staged paused waiting error review accepted todo doing done"))
+    more += btn("archive", "归档", "flat", "archive");
+  if (!j.stopRequested && !j.committing && !has(s, "done published archived cancelled")) {
+    if (!has(s, "paused shelved")) taskActions += btn("pause", grouped ? "暂停整批" : "暂停任务", "", "pause");
+    if (canSplit) taskActions += btn("splitReview", "拆分验收", "", "git");
+    if (!grouped && s !== "shelved") taskActions += btn("shelve", "搁置（挂起）", "", "shelve");
+    if (!grouped) taskActions += btn("cancelTask", "取消需求", "danger");
+  }
+  if (s === "cancelled" && !j.stopRequested && !j.committing)
+    taskActions = state.running.includes(j.id) ? "<small>正在清理，请稍候…</small>" :
+      btn("previewDelete", "彻底删除", "danger");
+  const files = uploads?.saved(j);
+  const extra = [
+    !canReview && j.document ? fold("deliverable", "交付文稿", "<pre>" + esc(j.document) + "</pre>") : "",
+    files ? fold("files", "需求附件", files, j.attachments.length + " 个") : "",
+    j.feedback.length > 1 ? fold("feedback", "更早的补充", list(j.feedback.slice(0, -1)), j.feedback.length - 1 + " 条") : "",
+    fold("plan", manual ? "进展记录" : "执行计划与说明",
+      section("执行步骤", list(j.steps)) + (!canReview ? section("验收步骤", list(j.checks)) : "") +
+      section(manual ? "跟进记录" : "执行说明", list(j.notes)) +
+      (j.error && !has(s, "error accepted cancelled") ? failureNotice(j.error, j) : "") +
+      (repairing(j) ? failureNotice(j.diagnostic, j) : ""), j.steps.length ? j.steps.length + " 步" : ""),
+    fold("threads", "Codex 对话", conversations(j)),
+    fold("technical", nexus ? "项目、分支与版本" : "项目与交付",
+      '<div class="small">' + esc(project.name) + " · " + esc(j.area || kinds[j.kind]) + " · 创建于 " + time(j.created) + '</div>' +
+      (!nexus ? actions((project.repo ? btn("folder","项目目录","","folder") : "") +
+        (j.taskDir && !canReview ? btn("worktree","交付目录","","folder") : "")) +
+        (j.stat ? "<pre>" + esc(j.stat) + "</pre>" : list(j.files)) :
+      section("项目与分支", '<div class="mono">' +
+        esc(state.projectDir?.split("/").pop()) + (j.base ? " · " + esc(j.branch) : "") +
+        '</div><div class="actions">' + btn("folder", "工作目录", "", "folder") +
+        (j.taskDir ? btn("worktree", state.demo ? "演练目录" : "需求工作树", "", "git") : "") +
+        '</div><details><summary>查看路径</summary><code>' + esc(state.projectDir) +
+        (j.taskDir ? "<br><br>" + esc(j.taskDir) : "") + "</code></details>") +
+      (j.base ? section("版本与验证",
+        '<div class="mono">main ' + esc(j.base.slice(0, 8)) + " · v" + esc(j.version) +
+        (j.batchSource ? "<br>独立提交 · " + esc(j.batchSource.sha.slice(0, 8)) : "") +
+        (j.sha ? (j.batch ? "<br>联合提交 · " : "<br>需求提交 · ") + esc(j.sha.slice(0, 8)) : "") +
+        (j.releaseSHA ? "<br>v" + esc(j.number) + " · " + esc(j.releaseSHA.slice(0, 8)) : "") + "</div>" +
+        (j.stat ? "<pre>" + esc(j.stat) + "</pre>" : "") +
+        (j.checksum && j.artifact ? "<details><summary>查看测试包信息</summary><code>" + esc(j.artifact) +
+          (j.lastBackup ? "<br>本机备份 · " + esc(j.lastBackup) : "") +
+          "<br>SHA-256 · " + esc(j.checksum) + "</code></details>" : "")) : ""))),
+    historyFold(j, force ? "all" : d.querySelector(".history")?.dataset.view),
+    !j.stopRequested && !j.committing ? fold("more", "其他操作", actions(more)) : "",
+  ].join("");
+  const request = j.request.trim() === j.title.trim() ? ""
+    : j.request.startsWith(j.title + "\n") ? j.request.slice(j.title.length).trimStart() : j.request;
+  const noInput = !title && !j.stopRequested && !j.committing && !has(s, "done published archived cancelled");
+  const summary = !grouped && j.summary && j.summary !== progress ? excerpt("summary", j.summary, "进展") : "";
+  const groupNav = grouped ? '<div class="batch-list" aria-label="同一测试版的需求">' +
+    group.map(x => '<button type="button" class="batch-line" data-job="' + esc(x.id) +
+      '" aria-current="' + (x.id === j.id) + '"><span class="mono">' + esc(x.id) + '</span><span>' +
+      esc(x.title) + '</span></button>').join("") + '</div>' : "";
+  const requestDetails = (grouped ? fold("memberRequest", j.id + " 需求详情", "<p>" + esc(j.request) + "</p>" +
+    (j.summary ? "<p>" + esc(j.summary) + "</p>" : "")) : excerpt("request", request, "原始需求")) +
+    (j.feedback.length ? '<div class="latest-feedback"><h4>最新补充</h4>' +
+      excerpt("last", j.feedback.at(-1), "补充") + '</div>' : "");
+  const reviewDetails = proof ? fold("reviewChecks", "验收说明", grouped ?
+    group.map(x => section(esc(x.id + " " + x.title), list(x.checks) || "<p>" + esc(x.summary) + "</p>")).join("") :
+    list(j.checks), grouped ? "" : j.checks.length ? j.checks.length + " 项" : "") +
+    fold("implementation", "需求与处理记录", stageTrack(j) + '<p>' + esc(progress) + '</p>' +
+      (summary || "") + requestDetails) : "";
+  d.innerHTML =
+    '<div class="row dialog-head"><span class="mono">' + esc(j.id) + '</span>' + badge(j) +
+    '<span class="small project-label">' + esc(project.name) + (j.priority ? " · 优先" : "") +
+    '</span><span class="spacer"></span>' +
+    (j.link?.page ? linkTo(j.link.page, "Notion") : j.export ? '<small>等待同步 Notion</small>' : "") +
+    closeBtn + '</div><div class="dialog-body task-detail">' +
+    '<div class="request-block"><h2 id="task-title">' + (grouped ? "同一测试版 · " + group.length + " 项需求" : esc(j.title)) + '</h2>' +
+    groupNav + (proof ? "" : requestDetails) + '</div>' +
+    (proof ? '' : '<section class="progress-block"><div class="row"><h3>当前进度</h3><span class="spacer"></span><small>' +
+    (active(s) || s === "release" ? since(j) : time(j.updated) + " 更新") + '</small></div>' +
+    stageTrack(j) + '<p class="progress-line">' + esc(progress) + '</p>' +
+    (dependency && !dependency.removed ? '<button class="btn flat" data-job="' + esc(dependency.id) + '">前置需求 · ' +
+      esc(dependency.id + " " + dependency.title) + '</button>' : "") +
+    (j.conflicts?.length ? fold("mergeFiles","查看冲突文件",list(j.conflicts)) : "") +
+    (s === "published" && releaseSummary(j) ? '<small>' + releaseSummary(j) + '</small>' : "") +
+    (summary ? (has(s, "coding ready planning inbox") ? '<h4>上一轮进展</h4>' : "") + summary : "") +
+    (noInput ? '<div class="no-input">' + icon("tick", 15) +
+      (state.settings.pause && has(s, "inbox ready staged verify packready release rollback") ? "恢复全局调度后才能继续" : "暂时无需你操作") + '</div>' : "") +
+    '</section>') +
+    (title ? '<section class="decision' + (s === "error" ? ' blocked' : canReview ? ' review' : '') + '"><h3>' +
+      title + '</h3>' + body + actions(controls) + reply + '</section>' : "") +
+    '<div id="confirm"></div><div id="detailMessage" role="alert" hidden></div>' +
+    reviewDetails +
+    (composer && !reply ? fold("reply", prompt, composer) : "") +
+    (taskActions ? '<div class="actions task-actions">' + taskActions + '</div>' : "") +
+    '<div class="secondary-info">' + extra + '</div></div>';
+  if (inputEnabled) uploads?.render("feedback");
+  for (const el of d.querySelectorAll("[data-fold]"))
+    el.open = open.includes(el.dataset.fold) || (el.dataset.fold === "reply" && !!field?.value);
+  for (const box of d.querySelectorAll("[data-excerpt]")) {
+    if (!expanded.includes(box.dataset.excerpt)) continue;
+    const button = box.querySelector("button");
+    box.classList.add("expanded");
+    button.setAttribute("aria-expanded", true);
+    button.textContent = "收起" + button.dataset.more;
+  }
+  if (selection && $("feedback")) {
+    $("feedback").focus({preventScroll:true});
+    $("feedback").setSelectionRange(...selection);
+  }
+  updateTimers();
+  if (d.open) measureExcerpts();
+  d.scrollTop = scroll;
+}
+function diskSize(n) {
+  if (!n) return "0 B";
+  const unit = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)));
+  return Number((n / (1024 ** unit)).toFixed(1)) + " " + ["B", "KB", "MB", "GB"][unit];
+}
+function deletionPreview(j, plan) {
+  const branches = plan.branches.map(b =>
+    '<div class="purge-ref"><span>' + esc(b.name) + '</span><small>' + esc(b.title) +
+    (b.dirty ? ' · <strong>' + b.dirty + ' 个未提交</strong>' : '') + '</small></div>').join("");
+  const details = plan.branches.map(b =>
+    '<p>' + esc(b.title + " · " + b.name + " · " + b.sha.slice(0,8)) + '</p>' +
+    (b.path ? '<code>' + esc(b.path) + '</code>' : "") +
+    (b.files.length ? '<pre>' + esc(b.files.join("\n")) +
+      (b.dirty > b.files.length ? "\n仅列出前 30 个文件" : "") + '</pre>' : "")).join("") +
+    plan.items.map(x => '<p>' + esc(x.title) + ' · ' + diskSize(x.bytes) + '</p><code>' + esc(x.path) + '</code>').join("");
+  const kinds = [...new Set(plan.items.map(x => x.title).filter(t => !t.startsWith("附件 · ")))];
+  if (plan.attachments) kinds.push(plan.attachments + " 个附件");
+  const option = (id, text, enabled) => '<label class="purge-option"><input type="checkbox" id="' +
+    id + '"' + (enabled ? "" : " disabled") + '><span>' + text + '</span></label>';
+  return '<section class="decision blocked purge" aria-label="删除预览">' +
+    '<h3>彻底删除 ' + esc(j.id) + '？</h3>' +
+    '<p class="purge-size">文件占用约 ' + diskSize(plan.bytes) +
+    (plan.dmgs ? ' · 含 ' + plan.dmgs + ' 个 DMG' : '') + '</p>' +
+    '<p>将删除' + esc(["需求记录", ...kinds].join("、")) + '。</p>' +
+    (plan.dirty ? '<p><strong>' + plan.dirty + ' 个文件尚未提交，删除后无法恢复。</strong></p>' :
+      '<p>此操作无法撤销。' + (branches ? '未发现未提交文件。' : '') + '</p>') +
+    branches + fold("purgeFiles", "查看文件和路径", details) +
+    '<p class="small">保留项目源目录、main 和远端分支。' +
+    (j.kind === "nexus" ? (plan.installed ? '当前安装的版本会保留，此需求的回退备份会删除。' :
+      '已安装的应用不会回退。') : '') + '</p>' +
+    (plan.notion || plan.chats || plan.shared ? '<div class="purge-options"><b>以下内容默认保留</b>' +
+      (plan.notion ? option("trashNotion", "将此条 Notion 需求移至回收站" +
+        (plan.canTrash ? "" : "（请核对项目连接）"), plan.canTrash) : "") +
+      (plan.chats ? option("deleteChats", "删除 " + plan.chats + " 个关联的 Codex 对话" +
+        (plan.canDeleteChats ? "" : "（当前不可删除）"), plan.canDeleteChats) : "") +
+      (plan.canDeleteChats && plan.chats > 1 ? '<small>如有接续对话，先删接续对话，再删原对话。</small>' : "") +
+      (plan.legacy?.length ? '<small>包含历史对话「' + esc(plan.legacy.join("」「")) + '」</small>' : "") +
+      (plan.shared ? '<small>与其他需求共用的 ' + plan.shared + ' 个对话将保留。</small>' : "") + '</div>' : '') +
+    '<label class="purge-confirm">输入 <b>' + esc(j.id) + '</b> 确认删除' +
+    '<input class="field" id="purgeId" autocomplete="off" spellcheck="false" data-token="' +
+    esc(plan.token) + '"></label><div class="actions">' + btn("cancel", "保留需求") +
+    '<button type="button" class="btn danger" data-do="purge" disabled>确认彻底删除</button></div></section>';
+}
+function prepare(j) {
+  const msg = j.sha.slice(0, 8);
+  $("confirm").innerHTML =
+    '<section class="notice amber"><h3>确认正式发布</h3><p>将修改正式版本号和构建号，复测后推送至 Lucas-Fong/Nexus 的 main，并创建版本标签。本次推送不再次重启应用。</p><label>正式版本号<input class="field" id="number" value="' +
+    esc(j.releaseSHA ? j.number : state.nextVersion) +
+    '"' + (j.releaseSHA ? " readonly" : "") + '></label><p>已验收提交 · ' +
+    esc(msg) +
+    '</p><div class="actions">' +
+    btn("ship", "确认推送", "danger") +
+    btn("cancel", "取消") +
+    "</div></section>";
+  $("number").focus();
+}
+function askFor(action, text) {
+  const cancelling = action === "confirmCancel";
+  $("confirm").innerHTML =
+    '<section class="notice amber"><p>' +
+    esc(text) +
+    '</p><div class="actions">' +
+    btn(action, cancelling ? "确认取消需求" : "确认", cancelling ? "danger" : "primary") +
+    btn("cancel", cancelling ? "保留需求" : "取消") +
+    "</div></section>";
+  $("confirm").scrollIntoView({ block: "nearest" });
+}
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (!state) {
+    if (el.dataset.do === "close") el.closest("dialog")?.close();
+    return;
+  }
+  if (el.dataset.shot) {
+    const panel = el.closest(".review-gallery");
+    const preview = panel.querySelector(".review-photo"), image = preview.querySelector("img");
+    for (const other of panel.querySelectorAll("[data-shot]"))
+      other.setAttribute("aria-pressed", String(other === el));
+    preview.dataset.preview = image.src = el.dataset.shot;
+    preview.title = image.alt = el.textContent;
+    return;
+  }
+  const { job, tab: t, do: op, sample } = el.dataset;
+  if (job) {
+    if (activeJob()?.batch && $("detail").open && $("feedback")?.value.trim()) {
+      toast("当前有未提交的反馈，请先提交或清空");
+      return;
+    }
+    current = job;
+    renderDetail(true);
+    $("detail").showModal();
+    $("detail").scrollTop = 0;
+    return;
+  }
+  if (t) {
+    tab = tab === t && t.includes("/") ? t.split("/")[0] : t;
+    renderJobs();
+    return;
+  }
+  if (sample !== undefined) {
+    showComposer(true);
+    let f = $("prompt");
+    f.value += (f.value.trim() ? "\n" : "") + el.textContent;
+    $("prefs").close();
+    f.dispatchEvent(new Event("input"));
+    f.focus();
+    return;
+  }
+  const j = activeJob();
+  switch (op) {
+    case "prepareDistribution":
+    case "prepareRetry":
+    case "cancelDistribution":
+      renderDistribution({prepareDistribution:"publishDistribution",prepareRetry:"retryDistribution"}[op] || "");
+      break;
+    case "publishDistribution":
+    case "retryDistribution":
+    case "stopDistribution": {
+      const box = $("distribution");
+      if (selected !== "nexus" || !box || (op !== "stopDistribution" && box.dataset.pending !== op)) break;
+      const [sha,version,run] = JSON.parse(box.dataset.key);
+      if (await post(op,{project:"nexus",sha,version,previous:run || "",confirm:"Lucas-Fong/Nexus-Beta@release/beta"}))
+        renderDistribution("");
+      break;
+    }
+    case "newProject":
+    case "editProject":
+      projectDialog(op === "newProject");
+      break;
+    case "scope":
+      allProjects = !allProjects;
+      renderJobs();
+      break;
+    case "notion":
+      notionDialog();
+      break;
+    case "saveProfile": {
+      const result = await post("project", {project:selected, background:$("background").value.trim(),
+        config:$("config").value.trim(),options:{interval:Number($('prefs').querySelector('[name="setupInterval"]')?.value ?? currentProject().options?.interval ?? 60),parallel:Number($('prefs').querySelector('[name="setupLimit"]').value),delivery:"manual"}});
+      if (result) {
+        $("prefs").close();
+        toast("项目配置已保存");
+      }
+      break;
+    }
+    case "provision":
+    case "bind":
+    case "syncNotion":
+    case "disconnect": {
+      const p = currentProject();
+      const page = p.binding?.page || $("pageURL")?.value.trim();
+      if (op === "bind" && !page) { toast("请填写已有项目页链接"); break; }
+      const status = $("notionResult");
+      status.textContent = "正在处理，请勿重复提交…";
+      el.disabled = true;
+      const parent = op==="provision" ? $("notionParent")?.value.trim() || "" : "";
+      const result = await post(op,{project:p.id,page,parent,auto:$("auto")?.checked || false});
+      el.disabled = false;
+      status.textContent = "";
+      if (result && $("prefs").open) {
+        notionDialog();
+        toast(op === "syncNotion" ? "已请求同步" : op === "disconnect" ? "已断开同步" : "已绑定独立知识库");
+      }
+      break;
+    }
+    case "requestLink":
+      askFor("linkJob","把这条原始需求和当前进展写入「" + projectFor(j.project).name + "」的 Notion 需求清单？");
+      break;
+    case "linkJob":
+      if (await post("linkJob", {project:j.project}, j)) toast("已请求同步此需求");
+      break;
+    case "begin":
+      await post("begin",{},j);
+      break;
+    case "conversation":
+    case "copyThread": {
+      const thread = el.closest("[data-thread]").dataset.thread;
+      if (op === "conversation") {
+        await post(op, { thread }, j);
+      } else {
+        try {
+          await navigator.clipboard.writeText(thread);
+          el.textContent = "已复制";
+          setTimeout(() => (el.textContent = "复制 ID"), 1800);
+        } catch {
+          el.closest("[data-thread]").querySelector("code").textContent = thread;
+        }
+      }
+      break;
+    }
+    case "settings":
+      prefs();
+      break;
+    case "sync":
+      if (await post("sync")) toast("正在同步 main");
+      break;
+    case "close":
+      el.closest("dialog").close();
+      break;
+    case "save":
+      if ($("defaultPrefs") && $("defaultPrefs").value !== state.onboarding?.defaults &&
+          !await post("globalPreference",{text:$("defaultPrefs").value})) break;
+      if (await post("settings", { limit: Number($("limit").value),
+          testLimit: Number($("testLimit").value), packLimit: Number($("packLimit").value) })) {
+        $("prefs").close();
+        toast("调度设置已保存");
+      }
+      break;
+    case "pauseAll":
+      if (await post("settings", { pause: !state.settings.pause }))
+        $("prefs").close();
+      break;
+    case "archives":
+      tab = tab === "archived" ? "all" : "archived";
+      renderJobs();
+      break;
+    case "back":
+      tab = "all";
+      $("search").value = "";
+      renderJobs();
+      break;
+    case "example":
+      example();
+      break;
+    case "urgent":
+      urgent = !urgent;
+      $("flag").setAttribute("aria-pressed", urgent);
+      $("flag").querySelector("span").textContent = urgent
+        ? "优先处理"
+        : "普通优先级";
+      break;
+    case "focus":
+      showComposer(true);
+      $("prompt").focus();
+      break;
+    case "toggleComposer":
+      showComposer($("composer").hidden);
+      if (!$("composer").hidden) input.focus();
+      break;
+    case "prepare":
+      prepare(j);
+      break;
+    case "accept":
+      if (j.kind === "nexus" && !state.demo) {
+        const number = j.releaseSHA ? j.number : state.nextVersion;
+        if (await post("accept", {confirm:"合并 main " + j.sha + " v" + number + batchLabel(j)}, j))
+          toast("验收通过，已排队复测并合并 main · v" + number);
+        break;
+      }
+      askFor(
+        "approve",
+        j.kind !== "nexus" ? (j.workflow ? deliveryCopy(j.workflow.delivery) : "验收通过后会记录为已完成。") : "确认演练验收通过？演练环境不会推送 main。",
+      );
+      break;
+    case "joinReview":
+    case "confirmJoin": {
+      const prior = state.jobs.find(x => x.kind === "nexus" && x.state === "review" && x.canBatch && x.sha === state.installed?.sha);
+      if (!j.canBatch || !prior || j.state !== "staged") return toast("验收版本已变化，请刷新");
+      if (op === "joinReview") {
+        askFor("confirmJoin", "将 " + prior.id + " 和 " + j.id + " 一起测试并重新安装。原测试版的验收入口将失效。");
+      } else {
+        const members = [prior,j].map(x => ({id:x.id,rev:x.rev}));
+        if (await post("batchReview", {members,main:state.main}, prior)) toast("已安排联合测试");
+      }
+      break;
+    }
+    case "splitReview":
+      askFor("confirmSplit", "将这批需求拆开，保留各自分支，分别复测和验收。当前联合版将无法继续提交。");
+      break;
+    case "confirmSplit":
+      if (await post("splitReview", {}, j)) toast("已拆分，将逐条验证");
+      break;
+    case "rollback":
+      askFor(
+        "undoInstall",
+        "将正常退出 Nexus、恢复备份并重新启动。只回退应用程序，保留当前数据。撤销本次验收。",
+      );
+      break;
+    case "reinstall":
+      askFor("again", "备份并替换当前 Nexus，重新启动并验收该版本。");
+      break;
+    case "undoInstall":
+    case "again":
+      if (await post(op === "undoInstall" ? "rollback" : "reinstall", {}, j))
+        toast("已加入本机更新队列");
+      break;
+    case "recoverMerge":
+      if (await post(op, {}, j)) toast("已恢复原提交，等待合并");
+      break;
+    case "detachDependency":
+      if (await post(op, {parent:j.dependsOn}, j)) toast("已改为独立处理");
+      break;
+    case "rebase":
+      if (await post("rebase", {}, j)) toast("已安排更新并复测");
+      break;
+    case "refresh":
+      askFor(
+        "renew",
+        "保留旧工作目录，使用最新 main 和历次反馈重新开发、测试并验收。",
+      );
+      break;
+    case "previewDelete": {
+      if (sending || !j || j.state !== "cancelled") break;
+      $("detailMessage").hidden = true;
+      el.disabled = true;
+      el.textContent = "正在核对文件和分支…";
+      const plan = await post("previewDelete", {}, j);
+      el.disabled = false;
+      el.textContent = "彻底删除";
+      if (!plan || !$("detail").open || activeJob()?.id !== j.id || activeJob()?.rev !== j.rev) break;
+      $("confirm").innerHTML = deletionPreview(j, plan);
+      const field = $("purgeId"), submit = $("confirm").querySelector('[data-do="purge"]');
+      field.addEventListener("input", () => { submit.disabled = field.value !== j.id; });
+      $("confirm").scrollIntoView({ block: "start" });
+      field.focus({preventScroll:true});
+      break;
+    }
+    case "purge": {
+      const field = $("purgeId");
+      if (sending || !j || !field || field.value !== j.id || j.state !== "cancelled") break;
+      const options = { token:field.dataset.token, confirm:field.value,
+        notion:!!$("trashNotion")?.checked, chats:!!$("deleteChats")?.checked };
+      for (const input of $("confirm").querySelectorAll("input,button")) input.disabled = true;
+      el.textContent = "正在删除…";
+      const result = await post("purge", options, j);
+      if (result) {
+        if (current === j.id) $("detail").close();
+        toast("已彻底删除 " + j.id + (result.notion ? " · Notion 已移至回收站" : "") +
+          (result.chats ? " · 已删除 " + result.chats + " 个对话" : ""));
+      }
+      break;
+    }
+    case "cancel":
+      $("confirm").replaceChildren();
+      break;
+    case "cancelTask":
+      askFor("confirmCancel", "确认取消 " + j.id + "？将停止处理并移至「已取消」，保留历史记录和已有产物。取消后无法继续此需求。" +
+        (j.kind === "nexus" ? "已安装的版本不会自动回退。" : ""));
+      break;
+    case "confirmCancel":
+      if (await post("cancel", { confirm: j.id }, j)) {
+        $("detail").close();
+        toast(activeJob()?.stopRequested ? "正在取消，收尾后移至「已取消」" : "已取消 " + j.id + "，可在「已取消」查看");
+      }
+      break;
+    case "ship":
+      if (
+        await post(
+          "release",
+          { text: $("number").value, confirm: "推送 main " + j.sha + batchLabel(j) },
+          j,
+        )
+      )
+        toast("已加入正式发布队列");
+      break;
+    case "deliver":
+    case "note":
+    case "feedback": {
+      const text = $("feedback").value.trim();
+      const files = intake.batch("feedback");
+      if (!text && !files.length) {
+        $("feedback").focus();
+        return;
+      }
+      if (await post(op, { text }, j, files)) {
+        files.clear();
+        if (current === j.id && $("feedback")?.value.trim() === text) $("feedback").value = "";
+        toast(op === "deliver" ? "已提交验收" : op === "note" ? "进展已保存" : "反馈已追加到原需求");
+      }
+      break;
+    }
+    case "approveBuild":
+      if (j.buildReview && await post("approveBuild", {key:j.buildReview.key}, j))
+        toast(activeJob()?.buildReview ? "构建改动已变化，请重新核对" : "已授权，进入测试队列");
+      break;
+    case "approve":
+    case "retryPolicy":
+    case "renew":
+    case "pause":
+    case "shelve":
+    case "archive":
+    case "restore":
+    case "resume":
+    case "repair":
+    case "priority":
+    case "reveal":
+    case "folder":
+    case "worktree":
+    case "launch": {
+      let action = { approve: "accept", renew: "refresh" }[op] || op;
+      const extra = action === "accept" && j.workflow ? {confirm:j.workflow.delivery + " " + (j.sha || j.id)} : {};
+      if (await post(action, extra, j)) {
+        if (has(action, "archive restore shelve")) $("detail").close();
+        if (action === "shelve") toast(activeJob()?.stopRequested ? "正在搁置，收尾后移至「已搁置」" : "已移至「已搁置」，可随时恢复");
+        if (action === "repair") toast("已带上诊断日志，在原需求排队返修");
+        if (action === "retryPolicy") toast("已按当前权限继续原需求");
+        if (action === "resume" && tab === "shelved") {
+          tab = "all";
+          renderJobs();
+        }
+        if (action === "accept") toast(j.kind === "nexus" ? "演练验收通过" : "已完成");
+        if (action === "launch") toast("已请求打开 Nexus");
+      }
+    }
+  }
+});
+$("search").addEventListener("input", renderJobs);
+$("detail").addEventListener("close", () => {
+  current = "";
+  lastDialog = "";
+});
+for (const d of document.querySelectorAll("dialog"))
+  d.addEventListener("click", (e) => {
+    if (e.target === d) {
+      let r = d.getBoundingClientRect();
+      if (
+        e.clientX < r.left ||
+        e.clientY < r.top ||
+        e.clientX > r.right ||
+        e.clientY > r.bottom
+      )
+        d.close();
+    }
+  });
+draftKey = selected === "nexus" ? "nexus-draft" : "project-draft-" + selected;
+let nonce = localStorage.getItem(draftKey + "-nonce") || (selected === "nexus" && localStorage.getItem("nexus-nonce")) || crypto.randomUUID();
+const input = $("prompt");
+$("picker").innerHTML = intake.choose("prompt");
+function resize() {
+  input.style.height = "auto";
+  input.style.height = Math.min(240, input.scrollHeight) + "px";
+  input.style.overflowY = input.scrollHeight > 240 ? "auto" : "hidden";
+}
+input.value = localStorage.getItem(draftKey) || "";
+input.addEventListener("input", () => {
+  resize();
+  localStorage.setItem(draftKey, input.value);
+  nonce = crypto.randomUUID();
+  localStorage.setItem(draftKey + "-nonce", nonce);
+});
+input.addEventListener("keydown", (e) => {
+  if (!e.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    $("composer").requestSubmit();
+  }
+});
+$("composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  let text = input.value.trim();
+  const files = intake.batch("prompt");
+  if (!text && !files.length) {
+    input.focus();
+    toast("请先写下需求或添加附件");
+    return;
+  }
+  let n = nonce;
+  const result = await post("add", { project: selected, text, urgent, nonce: n }, null, files);
+  if (result) {
+    files.clear();
+    if (n === nonce) {
+      input.value = "";
+      input.dispatchEvent(new Event("input"));
+      if (urgent) $("flag").click();
+    }
+    tab = "all";
+    $("search").value = "";
+    renderJobs();
+    input.focus();
+    toast(result.id + " 已加入队列");
+  }
+});
+projectHome();
+sync();
+setInterval(updateTimers, 1000);
+setInterval(() => {
+  if (!document.hidden && !sending) sync();
+}, 2200);
+window.addEventListener("resize", resize);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) sync();
+});

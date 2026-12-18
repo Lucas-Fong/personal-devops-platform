@@ -1,0 +1,134 @@
+#!/opt/homebrew/bin/python3
+"""Boot the per-login local server, or queue a request from a fresh Codex chat."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+
+from pipeline import DATA, PATH, PROJECT, REPO
+from server import PORT
+
+os.umask(0o077)
+LABEL = "local.nexus.devops"
+DOMAIN = f"gui/{os.getuid()}"
+URL = f"http://127.0.0.1:{PORT}"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def request(path, payload=None, token="board"):
+    headers = {"X-Nexus":token,"Content-Type":"application/json","Origin":URL}
+    body = None if payload is None else json.dumps(payload).encode()
+    return json.load(opener.open(urllib.request.Request(URL+path,body,headers),timeout=3))
+
+
+def alive():
+    try:
+        return request("/health")["app"] == "nexus-devops"
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def ctl(*args):
+    return subprocess.run(["/bin/launchctl",*args],capture_output=True,text=True)
+
+
+def start():
+    if alive():
+        return
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # LaunchAgents may lose access to iCloud placeholders. Serve a private local snapshot.
+    runtime = DATA/"runtime"
+    (runtime/"web").mkdir(parents=True, exist_ok=True)
+    for name in ("server.py","board.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
+                 "web/app.css","web/onboarding.css","web/onboarding.js","web/attachments.js","web/index.html","web/mark.svg"):
+        pending = runtime/(name+".new")
+        pending.write_bytes((PROJECT/name).read_bytes())
+        pending.replace(runtime/name)
+    label = DATA/(LABEL+".plist")
+    config = {"Label":LABEL,"ProgramArguments":["/opt/homebrew/bin/python3","-B",str(runtime/"server.py")],
+              "RunAtLoad":True,"KeepAlive":{"SuccessfulExit":False},"ThrottleInterval":10,
+              "EnvironmentVariables":{"PATH":PATH,"LANG":"en_US.UTF-8","NEXUS_DEVOPS_REPO":str(REPO)},
+              "StandardOutPath":str(DATA/"service.log"),"StandardErrorPath":str(DATA/"error.log")}
+    label.write_bytes(plistlib.dumps(config))
+    for i in range(80):
+        if alive():
+            return
+        if i % 8 == 0 and ctl("print",DOMAIN+"/"+LABEL).returncode:
+            ctl("bootstrap",DOMAIN,str(label))
+        time.sleep(.25)
+    sys.exit("服务未启动，检查 "+str(DATA/"error.log"))
+
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("action", choices=["start","status","stop","add","list","shots"],nargs="?",default="start")
+    ap.add_argument("text", nargs="?")
+    ap.add_argument("--project", help="项目名或项目 ID，add 默认 Nexus")
+    ap.add_argument("--sha", help="验收截图对应的完整提交")
+    ap.add_argument("--images", nargs="+", help="验收实拍图片，文件名作为切换标题")
+    args=ap.parse_args()
+    if args.action == "stop":
+        status = request("/api/state") if alive() else {}
+        if status.get("running") or status.get("distribution", {}).get("busy"):
+            sys.exit("请先等待正在执行的环节结束，或在工作台暂停任务")
+        result=ctl("bootout",DOMAIN+"/"+LABEL)
+        if result.returncode and alive():
+            sys.exit(result.stderr)
+        for _ in range(60):
+            if ctl("print",DOMAIN+"/"+LABEL).returncode and not alive():
+                break
+            time.sleep(.15)
+        print("已停止")
+        return
+    if args.action == "status":
+        print(URL if alive() else "未启动")
+        return
+    start()
+    if args.action=="start":
+        print(URL)
+        return
+    state=request("/api/state")
+    if args.action=="shots":
+        job=next((j for j in state["jobs"] if j["id"]==args.text),None)
+        if not job or job.get("state")!="review" or not args.sha or args.sha!=job.get("sha") or not args.images:
+            sys.exit("请使用 ./devops shots 需求编号 --sha 完整提交 --images 截图文件…")
+        paths = [Path(value) for value in args.images]
+        if len(paths)>10 or any(f.is_symlink() or not f.is_file() for f in paths) or sum(
+                f.stat().st_size for f in paths)>20*1024*1024:
+            sys.exit("请选择最多 10 张、合计不超过 20 MB 的本机截图")
+        images=[dict(name=f.name,data=base64.b64encode(f.read_bytes()).decode()) for f in paths]
+        try:
+            result=request("/api/change",dict(action="reviewShots",id=args.text,rev=job["rev"],
+                           sha=args.sha,attachments=images),state["csrf"])
+        except urllib.error.HTTPError as exc:
+            sys.exit(json.load(exc).get("error","保存失败"))
+        print(args.text, "已保存", result["saved"], "张本机实拍")
+        return
+    projects = {v["id"]:v["name"] for v in state.get("projects", [{"id":"nexus", "name":"Nexus"}])}
+    selected = next((key for key,name in projects.items() if args.project in (name,key)), None)
+    if args.project and not selected:
+        sys.exit("找不到项目，当前项目有 " + "、".join(projects.values()))
+    if args.action=="add":
+        text = (args.text or sys.stdin.read()).strip()
+        if not text:
+            sys.exit("缺少需求内容")
+        print(request("/api/change",{"action":"add","project":selected or "nexus","text":text,
+                                    "nonce":str(uuid.uuid4())},state["csrf"])["id"], URL)
+    else:
+        for j in state["jobs"]:
+            key=j.get("project", "nexus")
+            if not selected or selected == key:
+                print(j["id"],projects[key],j["state"],j["title"])
+        print(URL)
+
+
+if __name__ == "__main__":
+    main()
+
