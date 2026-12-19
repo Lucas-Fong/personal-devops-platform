@@ -1503,7 +1503,7 @@ class Board:
                     else:
                         self.update(j,"error","项目验证失败 · "+error[:180],error=error,resume="verify")
             elif stage == "releasing":
-                if self.sync_remote:
+                if self.sync_remote and j.get("base")==self.main:
                     self.sync_requested = True
                 self.update(j, "accepted", "正式发布未完成，请核对原因", error=error)
             else:
