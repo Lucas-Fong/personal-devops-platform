@@ -392,3 +392,41 @@ test("部分验收后不提供原混合包的安装和回退操作",()=>{
   ordered(html,"部分验收 · 通过 1 项","已打回 N-001","本机仍是包含打回项的测试版");
   assert.doesNotMatch(html,/data-do="(reinstall|rollback|reveal|launch|partialReview|accept)"/);
 });
+
+test("交接保留原对话，仅给 Codex 记录提供打开入口，执行和同步中禁止更换",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true},
+    {id:"codebuddy",name:"CodeBuddy",installed:true,images:false}];
+  const task={state:"paused",resume:"ready",provider:"codebuddy",handoff:{source:"Codex"},
+    conversation:{provider:"codebuddy",id:"new-session",model:"demo-model"},
+    priorConversations:[{id:"old-session"}]};
+  try {
+    const html=render(task);
+    assert.match(html,/执行 AI · CodeBuddy/);
+    assert.match(html,/data-do="prepareProvider"/);
+    ordered(html,"AI 交接与对话","当前 · CodeBuddy","demo-model","历史 · Codex","在 Codex 打开");
+    assert.equal(html.split("在 Codex 打开").length,2);
+    assert.doesNotMatch(render({...task,state:"coding"}),/data-do="prepareProvider"/);
+    assert.doesNotMatch(render({...task,accepted:"sha"}),/data-do="prepareProvider"/);
+    state.chatSync=["N-003"];
+    assert.doesNotMatch(render(task),/data-do="prepareProvider"/);
+  } finally {
+    delete state.chatSync;
+    delete state.providers;
+  }
+});
+
+test("AI 下拉框从接入模块生成，未安装或不支持已有图片时禁止选择",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true},
+    {id:"example",name:"Other <AI>",installed:true,images:false},
+    {id:"missing",name:"Missing",installed:false}];
+  try {
+    const html=scope.handoffPanel({attachments:[{type:"image/png"}]});
+    assert.match(html,/value="example" disabled>Other &lt;AI&gt; · 不支持图片/);
+    assert.match(html,/value="missing" disabled>Missing · 未安装/);
+    assert.doesNotMatch(html,/value="codex"/);
+    const prefs=scope.providerSettings({provider:"example",providerLimits:{example:1}});
+    assert.match(prefs,/value="example" selected/);
+    assert.match(prefs,/data-limit="example"[^]*?value="1" selected/);
+    assert.match(prefs,/data-ai="missing" disabled/);
+  } finally { delete state.providers; }
+});

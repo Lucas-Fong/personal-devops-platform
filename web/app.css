@@ -1754,3 +1754,25 @@ dialog #toast {
   .partial-choice { grid-column: 2; grid-row: 1 / 3; }
   .partial-choice span { padding: 5px 9px; }
 }
+
+/* Execution is chosen in the draft and frozen when the task is saved. */
+.ai-choice, .ai-row { display:flex; gap:10px; align-items:center; }
+.ai-choice { padding-top:8px; margin-top:6px; border-top:1px solid var(--line); flex-wrap:wrap; gap:6px; }
+.ai-choice[hidden] { display:none; }
+.ai-choice label, .ai-choice small, .ai-row small, .ai-label { font-size:12px; color:var(--muted); }
+.ai-choice select { font-size:13px; font-weight:550; padding:5px 8px; background:var(--mint); color:var(--green); border:1px solid transparent; max-width:100%; }
+.ai-tag { max-width:130px; font-size:11px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai-label { margin-top:7px; overflow-wrap:anywhere; }
+.ai-row { padding:10px 0; border-bottom:1px solid var(--line); }
+.ai-row>div { flex:1; min-width:0; font-size:14px; overflow-wrap:anywhere; }
+.ai-row small { display:block; margin-top:3px; line-height:1.45; }
+.ai-row select { padding:7px; font-size:13px; }
+.ai-row .btn { padding:6px 4px; }
+.ai-row .ai-failed { color:var(--red,#ac4036); }
+.ai-transfer { margin:16px 0; }
+@media(max-width:460px) {
+  .ai-row { gap:6px; }
+  .ai-row>div { font-size:13px; }
+  .ai-tag { max-width:76px; }
+  .ai-choice small:not(:empty) { flex-basis:100%; }
+}

@@ -77,11 +77,12 @@ class Onboarding(unittest.TestCase):
         self.assertNotIn("结论优先",str(self.b.context(project["id"])))
 
     def test_no_grants_from_ai_and_no_changes_to_folder(self):
-        data=self.payload(kind="dev",extra="请验收截图")
+        data=self.payload(kind="dev",extra="请验收截图",provider="codebuddy")
         with patch.object(p,"ask",return_value={**setup.TEMPLATES["dev"],"background":"补充背景","remote":"malicious","options":{"delivery":"main"}}) as ask:
             result=self.command("projectAI",**data)
         self.assertEqual(set(result),{"background","prefs"})
         self.assertTrue(ask.call_args.kwargs["read_only"])
+        self.assertEqual(ask.call_args.kwargs["provider"],"codebuddy")
         self.assertIn("请验收截图",str(ask.call_args.args[1]))
         self.assertFalse((self.root/data["name"]).exists())
         self.assertEqual(len(self.b.projects),1)

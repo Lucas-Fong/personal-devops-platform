@@ -8,6 +8,48 @@ const esc = (x) =>
         c
       ],
   );
+function aiName(key) {
+  return state?.providers?.find(p=>p.id===(key||"codex"))?.name || key || "Codex";
+}
+function aiOptions(value, inherit="", skip="", images=false) {
+  const rows = (state.providers||[]).filter(p=>p.id!==skip);
+  const option = (v,label,disabled=false)=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+
+    (disabled?' disabled':'')+'>'+esc(label)+'</option>';
+  return (inherit ? option("",inherit) : "") + rows.map(p=>{
+    const hint=!p.installed?"未安装":images&&!p.images?"不支持图片":"";
+    return option(p.id,p.name+(hint?" · "+hint:""),!!hint);
+  }).join("");
+}
+function projectAISelect(value) {
+  return '<label class="stack">项目默认 AI<select name="provider" id="projectAI">'+
+    aiOptions(value||"","跟随全局 · "+aiName(state.settings.provider))+
+    '</select></label><p class="small note-text">用于偏好补全和新需求，已有任务沿用原 AI。</p>';
+}
+function providerSettings(s) {
+  return '<section class="ai-prefs"><label class="stack">全局默认 AI<select id="defaultAI">'+
+    aiOptions(s.provider||"codex")+'</select></label><p class="small">项目和单条需求可单独指定。只影响新任务，失败后不会自动转给其他平台。</p>'+
+    '<h4>各 AI 并行上限</h4>' + (state.providers||[]).map(p=>{
+      const value=s.providerLimits?.[p.id]||0;
+      const status=state.probes?.[p.id];
+      const testing=state.testingAI?.includes(p.id);
+      return '<div class="ai-row"><div><b>'+esc(p.name)+'</b><small id="ai-status-'+esc(p.id)+'" role="status"'+
+        (status?.ok===false&&!testing?' class="ai-failed"':'')+'>'+
+        esc(!p.installed?"未检测到命令":testing?"正在测试…":status?.message || "已安装 · 未测试")+'</small></div>'+
+        '<select data-limit="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 并行上限">'+[0,1,2,3,4].map(n=>
+          '<option value="'+n+'"'+(n===value?' selected':'')+'>'+(n?n+" 项":"跟随总数")+'</option>').join("")+
+        '</select><button class="btn flat" data-do="testProvider" data-ai="'+esc(p.id)+'"'+
+        (!p.installed||testing?' disabled':'')+'>测试连接</button></div>';
+    }).join("")+'<p class="small">测试会调用一次对应 AI，只发送固定测试文字。实际并发还受 AI 总数和项目上限约束。</p></section>';
+}
+function handoffPanel(j) {
+  const old=j.provider||"codex";
+  const options=aiOptions("","请选择接手的 AI",old,j.attachments?.some(a=>a.type?.startsWith("image/")));
+  return '<section class="notice ai-transfer"><h3>更换执行 AI</h3><p>当前为 '+esc(aiName(old))+
+    '。原会话会保留，新 AI 将从本条需求、反馈、计划、附件、代码和诊断记录继续，不会收到完整的原聊天。</p>'+
+    '<label class="stack">交给<select id="handoffAI">'+options+'</select></label>'+
+    '<p class="small">保持当前状态。暂停或报错的任务更换后，点「继续执行」或「重试当前环节」。待验收任务在打回后使用新 AI。</p>'+
+    '<div class="actions">'+btn("switchProvider","确认更换","primary")+btn("cancelProvider","取消")+'</div></section>';
+}
 const paths = {
   tick: "M4 12l5 5L20 6",
   clip: "M20.5 11.5 11 21a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7L8.5 18a2 2 0 1 1-2.8-2.8l9-9",
@@ -147,10 +189,31 @@ const kinds = {nexus: "Nexus", dev: "软件开发", work: "AI 协作", manual: "
 const policies = {
   nexus: "开发和测试可并行。准备验收时会重启本机 Nexus。你确认通过后才会复测并合并 main。",
   dev: "每条需求在独立副本开发并检查差异。请在本机测试并验收。",
-  work: "Codex 按项目资料起草 Markdown 文稿，保留每轮交付稿供你验收。",
-  manual: "手动更新进度、提交交付说明和验收，不调用 Codex。"
+  work: "所选 AI 按项目资料起草 Markdown 文稿，保留每轮交付稿供你验收。",
+  manual: "手动更新进度、提交交付说明和验收，不调用 AI。"
 };
 const projectFor = (id) => state?.projects.find(p => p.id === id);
+const draftProviders = new Map();
+function showTaskProvider(p) {
+  const select=$("taskAI"), key=p.provider || state.settings.provider || "codex";
+  $("aiChoice").hidden=p.kind==="manual";
+  if (p.kind==="manual") return;
+  const value=draftProviders.get(p.id)||"";
+  const html=aiOptions(value,"默认 · "+aiName(key));
+  if (select.dataset.options!==html) {
+    select.innerHTML=html;
+    select.dataset.options=html;
+  }
+  select.value=value;
+  const target=state.providers?.find(a=>a.id===(value||key));
+  const result=state.probes?.[value||key];
+  $("taskAIHint").textContent=target&&!target.installed?"未安装":result?.ok===false?"连接失败，请检查调度设置":
+    target&&!target.images?"暂不支持图片附件":"";
+}
+$("taskAI").addEventListener("change", e=>{
+  draftProviders.set(selected,e.target.value);
+  showTaskProvider(currentProject());
+});
 let selected = localStorage.getItem("current-project") || "nexus", allProjects = false;
 const currentProject = () => projectFor(selected) || projectFor("nexus");
 const notionURL = (id) => "https://www.notion.so/" + id.replaceAll("-", "");
@@ -189,6 +252,7 @@ function renderProject() {
     $("project").dataset.options = options;
   }
   $("project").value = p.id;
+  showTaskProvider(p);
   $("base").hidden = k !== "nexus";
   $("localNote").textContent = state.demo && k === "nexus" ? "" : policies[k];
   if (p.rootId)
@@ -267,6 +331,7 @@ function projectDialog(create) {
   d.innerHTML = '<div class="row dialog-head"><h2 id="pref-title">' + esc(p.name) + ' · 项目配置</h2><span class="spacer"></span>' + closeBtn + '</div><div class="dialog-body">' +
     '<p class="small">' + esc(policies[p.kind]) + (p.repo ? '<br><code>' + esc(p.repo) + '</code>' : '') + '</p>' +
     (p.id === "nexus" && !state.demo ? '<details id="distributionPanel"><summary>内测发布</summary><div id="distribution"></div></details>' : "") +
+    (p.kind!=="manual"?projectAISelect(p.provider):"") +
     field("项目背景","background",p.background,6000) + field("项目配置 · 交付要求和限制","config",p.config,3000) +
     '<p class="small note-text">仅用于本项目后续任务。请勿填写密钥。</p>' +
     setupAdvanced(p.kind,p.options || {interval:60,parallel:4,delivery:"manual"},true,
@@ -292,7 +357,7 @@ function notionDialog() {
     (b ? "" : '<label class="stack">独立项目页链接<input id="pageURL" type="url" class="field" value="' + esc(p.setup ? notionURL(p.setup) : "") + '" placeholder="粘贴模板副本或项目首页链接"></label>' +
     '<p class="small note-text">可绑定已有模板副本，或在空白项目页初始化。留空时自动新建项目知识库。</p>' +
     '<details class="setup-extra"><summary>新建位置 · 选填</summary><label class="stack">上级页面链接<input type="url" class="field" id="notionParent" placeholder="留空时尝试新建私人页"></label></details>') +
-    (p.kind === "manual" ? "" : '<label class="row check-line"><input id="auto" type="checkbox" ' + (b?.auto ? "checked" : "") + '>允许 Notion 派发后自动调用 Codex' + (p.kind === "nexus" ? "并更新本机 Nexus" : "") + '。关闭时只接收，需在本机开始。</label>') +
+    (p.kind === "manual" ? "" : '<label class="row check-line"><input id="auto" type="checkbox" ' + (b?.auto ? "checked" : "") + '>允许 Notion 派发后自动调用项目的 AI' + (p.kind === "nexus" ? "并更新本机 Nexus" : "") + '。关闭时只接收，需在本机开始。</label>') +
     '<div class="actions">' +
     (b?.enabled ? btn("syncNotion","立即同步","primary","refresh") + btn("bind","保存设置") + btn("disconnect","断开同步","danger")
       : b ? btn("bind","重新连接","primary") : btn("bind","绑定已有项目页","primary") + btn("provision","初始化并绑定")) + '</div>' +
@@ -447,7 +512,8 @@ async function post(action, extra = {}, job = null, batch = null) {
         message.textContent = e.message;
         message.scrollIntoView({ block: "nearest" });
       } else toast(e.message);
-    } else toast(explainFailure(e.message).title);
+    } else if (action==="switchProvider"||action==="add") toast(e.message);
+    else toast(explainFailure(e.message).title);
     return false;
   } finally {
     sending = false;
@@ -460,7 +526,17 @@ function render() {
     return;
   }
   renderProject();
-  if ($("prefs").open) renderDistribution();
+  if ($("prefs").open) {
+    renderDistribution();
+    for (const el of $("prefs").querySelectorAll("[data-ai]")) {
+      const key=el.dataset.ai, status=state.probes?.[key], testing=state.testingAI?.includes(key);
+      const label=$("ai-status-"+key);
+      if (el.dataset.pending || !label || (!status && !testing)) continue;
+      label.textContent=testing?"正在测试…":status.message;
+      label.classList.toggle("ai-failed", !testing && !status.ok);
+      el.disabled=!!testing || !state.providers.find(p=>p.id===key)?.installed;
+    }
+  }
   const a = jobs.filter((j) => has(j.state, "coding planning"));
   const working = jobs.filter(j => batchLead(j) && active(j.state));
   const paused = settings.pause;
@@ -481,7 +557,7 @@ function render() {
     ' <span class="mono">' +
     (working.length ? working.length + " 项运行" : "空闲") +
     "</span>";
-  $("signal").title = "Codex " + a.length + "/" + settings.limit +
+  $("signal").title = "AI " + a.length + "/" + settings.limit +
     " · 测试 " + working.filter(x => x.state === "testing").length + "/" + settings.testLimit +
     " · 打包 " + working.filter(x => x.state === "packaging").length + "/" + settings.packLimit;
   $("signal").className = "signal" + (paused || issue ? " off" : "");
@@ -500,7 +576,7 @@ function render() {
   $("submit").disabled = false;
   let lanes = "";
   for (let i = 0; i < Math.max(settings.limit, a.length); i++)
-    lanes += lane("code", "Codex " + (i + 1), a[i]);
+    lanes += lane("code", a[i]?esc(aiName(a[i].provider)):"AI " + (i + 1), a[i]);
   lanes += state.distribution?.busy ? '<div class="rule small">内测发布 · ' + esc(state.distribution.message) + '</div>' :
     buildLanes("test", "项目测试", "testing", settings.testLimit) +
     buildLanes("box", "项目打包", "packaging", settings.packLimit) +
@@ -554,6 +630,8 @@ function explainFailure(raw, job = {}) {
   const text = String(raw || "").trim();
   const match = (title, help = "") => ({title, help});
   const active = job.state === "error";
+  if (state.providers?.some(p=>p.id!=="codex" && text.startsWith(p.name+" ")))
+    return match(text, "检查「调度设置」里的连接，或在任务详情更换 AI 后继续。");
   if (/thread\/resume.*already has an active writer/i.test(text))
     return match("原 Codex 对话被占用", "补充已保存。点击「接续处理」，工作台会先尝试原对话。若仍被占用且上一轮已结束，将沿用历史和原工作目录继续。");
   if (/^Codex 原对话/.test(text))
@@ -570,14 +648,14 @@ function explainFailure(raw, job = {}) {
       where + "。请只清理多余的空白，保留原有改动，再继续提交。");
   }
   if (/operation not permitted|permission denied|EACCES/i.test(text))
-    return match("当前操作缺少访问权限", "请让 Codex 核对被拒绝的文件或命令，再决定是否需要授权。");
+    return match("当前操作缺少访问权限", "请让当前 AI 核对被拒绝的文件或命令，再决定是否需要授权。");
   if (/compile command failed due to signal (?:4|6|10|11)\b|fatal error encountered during compilation|swift-frontend.*(?:crash|abort)/i.test(text)) {
     const issue = job.repairInfo || job.buildFailure;
     const packaging = issue ? issue.stage === "packaging" : job.kind === "nexus" && job.passed > 0 && job.resume === "verify";
     const progress = packaging && job.passed ? job.passed + " 项自动测试已通过，本轮未生成可安装的测试版。" : "编译意外中止，具体原因还需排查。";
     let next = "";
     if (active && job.repairInfo)
-      next = "建议把编译日志交给 Codex，沿用当前分支返修后再测试和打包。";
+      next = "建议把编译日志交给当前 AI，沿用当前分支返修后再测试和打包。";
     else if (active && job.resume === "verify")
       next = "「重试当前环节」只会用原代码复测，建议先检查编译日志。";
     else if (job.state === "archived" && packaging)
@@ -587,10 +665,10 @@ function explainFailure(raw, job = {}) {
   if (/FAIL:/.test(text)) {
     const overlay = /FAIL: [^\n]*NotchOverlayStateTests\.swift/.test(text);
     return match(overlay ? "浮层显示与收起的自动测试未通过" : "有自动测试未通过",
-      "请保留当前分支，让 Codex 根据失败记录修复并复测。");
+      "请保留当前分支，让当前 AI 根据失败记录修复并复测。");
   }
   const swift = text.match(/([^/\s:]+\.swift):(\d+)(?::\d+)?: (?:fatal )?error:/i);
-  if (swift) return match("Swift 代码编译未通过", swift[1] + " 第 " + swift[2] + " 行附近有编译错误，请让 Codex 修复后复测。");
+  if (swift) return match("Swift 代码编译未通过", swift[1] + " 第 " + swift[2] + " 行附近有编译错误，请让当前 AI 修复后复测。");
   if (/could not resolve host|failed to connect|connection (?:refused|reset)|failed to fetch|load failed|networkerror|timed out/i.test(text))
     return match("服务暂时无法连接", "请检查连接并刷新状态，先确认上次操作是否生效。");
   if (/authentication failed|not authenticated|login required|not logged in/i.test(text))
@@ -598,10 +676,10 @@ function explainFailure(raw, job = {}) {
   if (/not a git repository/i.test(text))
     return match("无法识别 Git 仓库", "请核对项目目录，并确认隐藏的 .git 文件已完整下载。");
   if (/^git 退出码|^fatal:/im.test(text))
-    return match("Git 操作未完成", "请让 Codex 检查仓库和当前分支，保留未提交的改动。");
+    return match("Git 操作未完成", "请让当前 AI 检查仓库和当前分支，保留未提交的改动。");
   if (/[\u4e00-\u9fff]/.test(text) && !/退出码|[a-z]{3,} [a-z]{3,}|error:|traceback/i.test(text) && !text.includes("\n"))
     return match(text);
-  return match("当前操作未完成，原因待排查", "请让 Codex 查看原始日志，确认失败原因后再继续。");
+  return match("当前操作未完成，原因待排查", "请让当前 AI 查看原始日志，确认失败原因后再继续。");
 }
 
 function repairing(j) {
@@ -609,7 +687,7 @@ function repairing(j) {
 }
 
 function repairStatus(j) {
-  if (j.manualRepair) return j.state === "coding" ? "Codex 正在返修" : "等待 Codex 返修";
+  if (j.manualRepair) return j.state === "coding" ? aiName(j.provider)+" 正在返修" : "等待 "+aiName(j.provider)+" 返修";
   return j.state === "coding" ? "正在自动返修" : "等待自动返修";
 }
 
@@ -704,7 +782,7 @@ function reason(j) {
   }
   if (j.carry && has(j.state, "inbox planning")) return "保留原提交，正在准备三方合并";
   if (j.conflicts?.length && has(j.state, "ready coding"))
-    return (j.state === "ready" ? "等待 Codex 合并" : "Codex 正在合并") + " · " + j.conflicts.length + " 个冲突文件";
+    return (j.state === "ready" ? "等待 "+aiName(j.provider)+" 合并" : aiName(j.provider)+" 正在合并") + " · " + j.conflicts.length + " 个冲突文件";
   if (has(j.state, "paused shelved") && info[j.resume]) {
     const next = j.kind === "nexus" && j.resume === "review" && !state.demo && state.installed?.sha !== j.sha
       ? "重新排队安装并验收" : phase(j.resume, j.kind);
@@ -713,6 +791,9 @@ function reason(j) {
   if (j.kind !== "nexus" && j.state === "review") return j.summary || j.events.at(-1).msg;
   if (state.settings.pause && has(j.state, "inbox ready verify packready staged rollback"))
     return "调度已暂停";
+  if (has(j.state,"inbox ready") && state.settings.providerLimits?.[j.provider||"codex"] &&
+      state.jobs.filter(x=>(x.provider||"codex")===(j.provider||"codex") && has(x.state,"planning coding")).length>=state.settings.providerLimits[j.provider||"codex"])
+    return aiName(j.provider)+" 已达并行上限，等待空位";
   if (j.kind === "nexus" && j.state === "inbox" && state.syncing) return "正在核对 GitHub main";
   if (
     j.state === "ready" && !j.dependsOn && !j.touches?.length &&
@@ -1077,6 +1158,7 @@ function renderJobs() {
               (j.batch && !has(j.state,"published done") ? j.batch.ids.length + " 项需求" : j.id) +
               "</span>" +
               badge(j) +
+              (j.kind!=="manual" && !j.batch ? '<span class="ai-tag">'+esc(aiName(j.provider))+'</span>' : "") +
               (j.attachments?.length ? '<span class="attachment-count" title="附件">' + icon("clip",13) + j.attachments.length + '</span>' : "") +
               (j.priority
                 ? '<span class="priority">' + icon("flag", 14) + "</span>"
@@ -1113,7 +1195,7 @@ function renderJobs() {
 function prefs() {
   let d = $("prefs"),
     s = state.settings;
-  const limits = [["limit", "Codex 开发"], ["testLimit", "自动测试"], ["packLimit", "本机打包"]]
+  const limits = [["limit", "AI 总数"], ["testLimit", "自动测试"], ["packLimit", "本机打包"]]
     .map(([key, label]) => '<label>' + label + '<select id="' + key + '">' +
       [1, 2, 3, 4].map(n => '<option value="' + n + '"' + (s[key] === n ? " selected" : "") +
         '>' + n + ' 项</option>').join("") + '</select></label>').join("");
@@ -1121,12 +1203,12 @@ function prefs() {
     '<div class="row dialog-head"><h2 id="pref-title">调度设置</h2><span class="spacer"></span>' +
     closeBtn +
     '</div><div class="dialog-body"><h4>同时运行上限</h4><div class="parallel-limits">' + limits +
-    '</div>' + (state.reviewPrep ? '<section><label class="stack">Nexus 验收方式<select id="autoReview">' +
+    '</div>' + providerSettings(s) + (state.reviewPrep ? '<section><label class="stack">Nexus 验收方式<select id="autoReview">' +
       '<option value="auto"' + (state.reviewPrep.automatic ? ' selected' : '') + '>自动 · 先做完的单独打包安装</option>' +
       '<option value="manual"' + (!state.reviewPrep.automatic ? ' selected' : '') + '>手动 · 自选单项或联合验收</option>' +
       '</select></label><p class="small">自动安装会重启 Nexus。一次只装一个待验收版本，有依赖的需求等前置项合入后再准备。合入 main 仍需你验收。</p></section>' : '') +
     '<p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p>' +
-    '<section><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p></section><section><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p><p class="small rule">每次调用使用本机 Codex 登录额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section><section class="small">main · ' +
+    '<section><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p></section><section><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p><p class="small rule">各平台使用各自的本机登录和额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section><section class="small">main · ' +
     esc(state.main.slice(0, 8)) +
     "　可用空间 " +
     state.free +
@@ -1183,6 +1265,18 @@ function previousConversations(j) {
       "请在本卡补充需求，调度器会接着处理。</p>" : "");
 }
 function conversations(j) {
+  if ((j.provider && j.provider!=="codex") || j.handoff) {
+    const entries = [j.conversation,...(j.priorConversations||[]).slice().reverse(),...(j.sessions||[]).slice().reverse()].filter(Boolean);
+    const list = entries.map(row=>{
+      const key=row.provider||"codex";
+      return '<div class="thread-row" data-thread="'+esc(row.id)+'"><div><b>'+
+        (row===j.conversation?"当前":"历史")+' · '+esc(aiName(key))+'</b> '+esc(row.model||"")+
+        '<br><code>'+esc(row.id.slice(0,8)+"…"+row.id.slice(-6))+'</code></div>'+
+        (key==="codex"?btn("conversation","在 Codex 打开","","up"):"")+btn("copyThread","复制 ID","flat")+'</div>';
+    }).join("");
+    return list+'<p class="small">需求进度以工作台记录为准。'+
+      (j.conversation?"请在这里补充要求。":"下一轮将由 "+esc(aiName(j.provider))+" 建立新会话。")+'</p>';
+  }
   if (j.sessions?.length && !j.conversation) return previousConversations(j);
   if (state.demo || j.kind === "manual") return "";
   const entry = j.conversation || j.sessions?.at(-1);
@@ -1481,7 +1575,7 @@ function renderDetail(force = false) {
     projectPeers(j).map(x=>x.id+"@"+x.rev).join(","), j.waitingReview && JSON.stringify(state.reviewPrep),
     proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
     j.taskDir, j.link?.page, j.export, project.binding?.enabled, state.main, state.nextVersion, state.issue, state.installed?.sha,
-    state.running.includes(j.id), state.settings.pause, progress, prior?.id, prior?.rev, join, dependency?.state,
+    state.running.includes(j.id), state.chatSync?.includes(j.id), state.settings.pause, progress, prior?.id, prior?.rev, join, dependency?.state,
   ].join(":");
   if (signature === lastDialog && !force) return;
   const scroll = force ? 0 : d.scrollTop;
@@ -1519,7 +1613,7 @@ function renderDetail(force = false) {
     controls = btn("approveBuild", "授权并继续", "primary", "check") + btn("worktree", "查看工作树", "", "folder");
   } else if (j.canRecoverMerge) {
     title = "继续合并已有改动";
-    body = "<p>从原提交恢复。Git 先合并可兼容的改动，剩余文本冲突交给 Codex 处理，完成后重新测试。</p>";
+    body = "<p>从原提交恢复。Git 先合并可兼容的改动，剩余文本冲突交给当前 AI 处理，完成后重新测试。</p>";
     controls = btn("recoverMerge", "恢复改动并合并", "primary", "refresh");
   } else if (s === "waiting") {
     title = "需要你补充";
@@ -1618,7 +1712,7 @@ function renderDetail(force = false) {
       : s === "error" ? (/thread\/resume.*already has an active writer|^Codex 原对话/i.test(j.error) ? "接续处理" : "重试当前环节")
       : s === "shelved" || has(j.resume, "waiting review accepted todo doing") ? "恢复需求" : "继续执行";
     if (nexus && s === "error" && j.repairInfo) {
-      controls += btn("repair", "交给 Codex 返修", "primary", "code") + btn("resume", "用原代码复测", "", "refresh");
+      controls += btn("repair", "交给 "+esc(aiName(j.provider))+" 返修", "primary", "code") + btn("resume", "用原代码复测", "", "refresh");
     } else {
       controls += btn("resume", label, "primary", "play");
     }
@@ -1648,6 +1742,9 @@ function renderDetail(force = false) {
     more += btn("archive", "归档", "flat", "archive");
   if (!j.stopRequested && !j.committing && !has(s, "done published archived cancelled")) {
     if (!has(s, "paused shelved")) taskActions += btn("pause", grouped ? "暂停整批" : "暂停任务", "", "pause");
+    if (!manual && !grouped && !j.batch && !j.buildReview && !j.accepted && !j.releaseSHA &&
+        has(s,"inbox ready paused shelved waiting error review") && !state.running.includes(j.id) && !state.chatSync?.includes(j.id))
+      taskActions+=btn("prepareProvider","更换 AI","","code");
     if (canSplit) taskActions += btn("splitReview", "拆分验收", "", "git");
     if (!grouped && s !== "shelved") taskActions += btn("shelve", "搁置（挂起）", "", "shelve");
     if (!grouped) taskActions += btn("cancelTask", "取消需求", "danger");
@@ -1665,7 +1762,7 @@ function renderDetail(force = false) {
       section(manual ? "跟进记录" : "执行说明", list(j.notes)) +
       (j.error && !has(s, "error accepted cancelled") ? failureNotice(j.error, j) : "") +
       (repairing(j) ? failureNotice(j.diagnostic, j) : ""), j.steps.length ? j.steps.length + " 步" : ""),
-    fold("threads", "Codex 对话", conversations(j)),
+    fold("threads", j.handoff?"AI 交接与对话":esc(aiName(j.provider))+" 对话", conversations(j)),
     fold("technical", nexus ? "项目、分支与版本" : "项目与交付",
       '<div class="small">' + esc(project.name) + " · " + esc(j.area || kinds[j.kind]) + " · 创建于 " + time(j.created) + '</div>' +
       (!nexus ? (j.kind==="dev"&&j.base ? '<div class="mono">'+esc(j.branch)+" · "+esc(j.base.slice(0,8))+
@@ -1715,6 +1812,8 @@ function renderDetail(force = false) {
     (j.link?.page ? linkTo(j.link.page, "Notion") : j.export ? '<small>等待同步 Notion</small>' : "") +
     closeBtn + '</div><div class="dialog-body task-detail">' +
     '<div class="request-block"><h2 id="task-title">' + (grouped ? (partial ? "部分验收 · 通过 " : "同一测试版 · ") + group.length + " 项需求" : esc(j.title)) + '</h2>' +
+    (!manual && !grouped ? '<div class="ai-label">执行 AI · '+esc(aiName(j.provider))+
+      (j.conversation?.model?" · "+esc(j.conversation.model):"")+'</div>' : "") +
     groupNav + (partial ? '<p class="small">已打回 ' + esc(partial.rejected.join("、")) +
       (state.installed?.sha === partial.reviewed ? '。本机仍是包含打回项的测试版。' : '。') + '</p>' : '') +
     (proof ? "" : requestDetails) + '</div>' +
@@ -1865,6 +1964,37 @@ document.addEventListener("click", async (e) => {
   }
   const j = activeJob();
   switch (op) {
+    case "testProvider": {
+      const key=el.dataset.ai, label=$("ai-status-"+key);
+      el.disabled=true;
+      el.dataset.pending="1";
+      label.classList.remove("ai-failed");
+      label.textContent="正在测试…";
+      try {
+        const result=await fetch("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Nexus":state.csrf},
+          body:JSON.stringify({action:"testProvider",provider:key})});
+        const data=await result.json();
+        label.textContent=data.message||data.error||"测试未完成";
+        label.classList.toggle("ai-failed",!data.ok);
+      } catch { label.textContent="无法连接工作台，请重试"; }
+      finally { delete el.dataset.pending; el.disabled=false; await sync(); }
+      break;
+    }
+    case "prepareProvider":
+      $("confirm").innerHTML=handoffPanel(j);
+      $("confirm").scrollIntoView({block:"nearest"});
+      $("handoffAI").focus();
+      break;
+    case "cancelProvider":
+      $("confirm").replaceChildren();
+      break;
+    case "switchProvider": {
+      const provider=$("handoffAI").value;
+      if (!provider) { toast("请选择接手的 AI"); break; }
+      if (await post("switchProvider",{provider,fromProvider:j.provider||"codex"},j))
+        toast("已更换为 "+aiName(provider)+"，原任务进度已保留");
+      break;
+    }
     case "prepareDistribution":
     case "prepareRetry":
     case "cancelDistribution":
@@ -1892,7 +2022,7 @@ document.addEventListener("click", async (e) => {
       notionDialog();
       break;
     case "saveProfile": {
-      const result = await post("project", {project:selected, background:$("background").value.trim(),
+      const result = await post("project", {project:selected,provider:$("projectAI")?.value || "", background:$("background").value.trim(),
         config:$("config").value.trim(),options:{interval:Number($('prefs').querySelector('[name="setupInterval"]')?.value ?? currentProject().options?.interval ?? 60),parallel:Number($('prefs').querySelector('[name="setupLimit"]').value),
           related:$('prefs').querySelector('[name="related"]')?.checked,joint:$('prefs').querySelector('[name="joint"]')?.checked,delivery:"manual"}});
       if (result) {
@@ -1958,7 +2088,9 @@ document.addEventListener("click", async (e) => {
     case "save":
       if ($("defaultPrefs") && $("defaultPrefs").value !== state.onboarding?.defaults &&
           !await post("globalPreference",{text:$("defaultPrefs").value})) break;
-      if (await post("settings", { limit: Number($("limit").value),
+      if (await post("settings", {provider:$("defaultAI").value,
+          providerLimits:Object.fromEntries([...$("prefs").querySelectorAll("[data-limit]")].filter(el=>Number(el.value)).map(el=>[el.dataset.limit,Number(el.value)])),
+          limit: Number($("limit").value),
           testLimit: Number($("testLimit").value), packLimit: Number($("packLimit").value),
           ...($("autoReview") ? {autoReview:$("autoReview").value === "auto"} : {}) })) {
         $("prefs").close();
@@ -2238,10 +2370,14 @@ $("composer").addEventListener("submit", async (e) => {
     return;
   }
   let n = nonce;
-  const result = await post("add", { project: selected, text, urgent, nonce: n }, null, files);
+  const project = currentProject(), provider = $("taskAI").value;
+  const ai = project.kind==="manual" ? {} : {provider, expectedProvider:provider||project.provider||state.settings.provider||"codex"};
+  const result = await post("add", { project: selected, text, urgent, nonce: n, ...ai }, null, files);
   if (result) {
     files.clear();
     if (n === nonce) {
+      draftProviders.delete(project.id);
+      showTaskProvider(currentProject());
       input.value = "";
       input.dispatchEvent(new Event("input"));
       if (urgent) $("flag").click();

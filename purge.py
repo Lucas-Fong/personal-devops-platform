@@ -25,7 +25,7 @@ def check(ok, reason):
 
 def thread_ids(job):
     entries = [job.get("conversation"), *job.get("priorConversations", []), *job.get("sessions", [])]
-    return sorted({x["id"] for x in entries if x})
+    return sorted({x["id"] for x in entries if x and x.get("provider","codex")=="codex"})
 
 
 def validate_path(root, path):

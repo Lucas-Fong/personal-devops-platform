@@ -329,7 +329,7 @@ DEVELOP = """请现在在当前工作目录直接修改代码，按步骤完整�
 
 
 def ask(work, data, *, plan=False, stop=None, project=None, title="", on_thread=None, thread_id=None, phase=None,
-        instructions=None, output=None, read_only=False, thread_rules=None, images=(), attachment_rules="", timeout=None):
+        instructions=None, output=None, read_only=False, thread_rules=None, images=(), attachment_rules="", timeout=None, provider="codex", files=()):
     fmt = output or (PLAN if plan else RESULT)
     rules = instructions or RULES + (PLANNING if plan else DEVELOP)
     fields = {"request":"需求", "feedback":"补充", "title":"标题", "steps":"开发步骤", "checks":"验收步骤",
@@ -342,45 +342,31 @@ def ask(work, data, *, plan=False, stop=None, project=None, title="", on_thread=
             return json.dumps(value, ensure_ascii=False)
         return str(value)
     text = "\n\n".join("【"+fields.get(k,k)+"】\n"+render(v) for k,v in data.items() if v)
+    import providers
+    adapter = providers.get(provider)
+    if images and not adapter.IMAGES:
+        raise Invalid(adapter.NAME + " 暂不接收图片，请切换到支持图片的 AI，原附件已保留")
+    policy = (thread_rules or (RULES + "\n开发或返修时，" + DEVELOP)) + (
+        "\n同一需求按本轮消息的首行区分环节。仅在【拆解】环节执行以下规则。\n" + PLANNING +
+        "\n首行为工作台记录时，仅用一句中文确认收到当前事实，不返回拆解或开发结果。"
+        "记录阶段禁止使用工具、执行任务或代替用户作出验收和发布决定。")
     try:
-        if on_thread:
-            from codex_chat import converse
-            phase = phase or ("拆解" if plan else "执行")
-            # A resumed Codex thread can retain its original developer instructions.
-            # Keep them valid for every phase, including read-only lifecycle messages.
-            policy = (thread_rules or (RULES + "\n开发或返修时，" + DEVELOP)) + (
-                "\n同一需求按本轮消息的首行区分环节。仅在【拆解】环节执行以下规则。\n" + PLANNING +
-                "\n首行为工作台记录时，仅用一句中文确认收到当前事实，不返回拆解或开发结果。"
-                "记录阶段禁止使用工具、执行任务或代替用户作出验收和发布决定。")
-            if attachment_rules:
-                policy += "\n" + attachment_rules
-            obj = converse(project, work, title, policy, "【"+phase+"】\n"+text,
-                           fmt, plan or read_only, stop, on_thread, thread_id,
-                           **({"images":images} if images else {}))
-        else:
-            # Demo runs have no production queue or persistent conversations.
-            with tempfile.TemporaryDirectory(dir=work.parent) as td:
-                spec, last = Path(td)/"format.json", Path(td)/"answer.json"
-                spec.write_text(json.dumps(fmt, ensure_ascii=False))
-                args = ["codex", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
-                        "--sandbox", "read-only" if plan or read_only else "workspace-write", "--color", "never",
-                        "--output-schema", str(spec), "-o", str(last), "-"]
-                for image in images:
-                    args[-1:-1] = ["--image", image]
-                run(args, work, inp=rules+"\n"+attachment_rules+"\n"+text, stop=stop, timeout=timeout or (240 if plan else 1800),
-                    env={**ENV, "TMPDIR": tempfile.gettempdir()})
-                obj = json.loads(last.read_text())
+        obj = adapter.run(work=work, text=text, rules=rules+"\n"+attachment_rules,
+                          policy=policy+"\n"+attachment_rules, fmt=fmt, readonly=plan or read_only,
+                          stop=stop, project=project, title=title, on_thread=on_thread, thread_id=thread_id,
+                          phase=phase or ("拆解" if plan else "执行"), images=images, files=files,
+                          timeout=timeout or (240 if plan else 1800))
     except (ValueError, FileNotFoundError) as err:
-        raise Invalid("Codex 未返回结构化结果，请检查 CLI 登录和网络") from err
+        raise Invalid(adapter.NAME+" 未返回结构化结果，请检查 CLI 登录和网络") from err
     if not isinstance(obj, dict) or set(obj) != set(fmt["properties"]):
-        raise Invalid("Codex 输出无法解析")
+        raise Invalid(adapter.NAME+" 输出无法解析")
     for key, typ in fmt["properties"].items():
         val = obj.get(key)
         if typ["type"] == "array":
             if not isinstance(val, list) or not all(isinstance(v,str) and v.strip() for v in val):
                 raise Invalid("无效的任务列表")
         elif not isinstance(val,str) or ("enum" in typ and val not in typ["enum"]):
-            raise Invalid("Codex 返回字段无效")
+            raise Invalid(adapter.NAME+" 返回字段无效")
     if plan and not obj["question"] and not (obj["title"].strip() and obj["steps"] and obj["checks"]):
         raise Invalid("任务缺少步骤或验收条件")
     return obj

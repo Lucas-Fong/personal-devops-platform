@@ -47,7 +47,7 @@ const intake = (() => {
     slot.innerHTML = list.length ? '<div class="file-grid">' + list.map(item => card(item)).join("") +
       '</div><div class="file-hint">' + list.length + ' 个附件 · ' +
       size(list.reduce((n, x) => n + x.file.size, 0)) +
-      ' / 20 MB · ' + (manual ? '保存在本机' : '供 Codex 读取') + '，附件不同步到 Notion</div>' : "";
+      ' / 20 MB · ' + (manual ? '保存在本机' : '供所选 AI 读取') + '，附件不同步到 Notion</div>' : "";
   }
   function changed(field) {
     if (field === "prompt") input.dispatchEvent(new Event("input"));

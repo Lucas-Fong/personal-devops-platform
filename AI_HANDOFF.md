@@ -31,9 +31,9 @@ fi
 
 需要核对远端时运行 `git ls-remote --heads origin`。成功但没有输出表示没有远端分支。连接或鉴权失败时不能判断仓库为空。任务的前置关系、当前提交、所在工作树、反馈和验收进度以本机工作台详情为准，不从 Git 分支名或旧对话推断。
 
-**2026-12-19 交接时的背景**　工作台已关联私有仓库 [Lucas-Fong/personal-devops-platform](https://github.com/Lucas-Fong/personal-devops-platform)，当时远端为空。本机 `main` 的初始提交是 `8034ddf`。后续通用软件开发流程、Nexus 单独与联合验收、部分验收和相关界面仍在本机工作区，含尚未跟踪的 `workflow.py` 和 `tests/test_workflow.py`。请用上面的命令刷新状态，保留其他会话的改动。
+**代码基线**　工作台已关联私有仓库 [Lucas-Fong/personal-devops-platform](https://github.com/Lucas-Fong/personal-devops-platform)。`8034ddf` 是初始化提交。`6ac459b` 保存了 2026-12-19 多 AI 改造前的成果，包括通用软件开发流程、Nexus 单独与联合验收、部分验收及相关界面。每次接手都要用上面的命令确认当前版本。Git 只保存代码和说明，任务、项目绑定、目录授权与登录状态在本机。
 
-当时「DevOps 开发平台」配置为从本地 main 开工，验收后快进合并到本地 main。工作台创建的独立任务副本只含已提交内容。若要接着未提交的改动开发，直接使用本机现有目录，先核对正在编辑的文件。不要用空远端、旧提交或自动创建的副本覆盖当前目录。首次推送需 Lucas 明确授权。
+「DevOps 开发平台」当前从本地 main 开工，验收后快进合并到本地 main。工作台创建的独立任务副本只含已提交内容。接续未提交的修改时先核对本机当前目录和正在编辑的文件。避免两个 AI 同时改同一工作树。工作台本身的合并、推送和运行版重载是三个独立操作。按用户当次授权执行，验收后如要更新正在使用的服务，先确认任务已收尾，按下文重载。
 
 ## 开发工作台
 
@@ -44,7 +44,8 @@ fi
 | 启动、运行副本、本机接口 | `devops`、`server.py` |
 | 状态、调度、任务记录与并发 | `board.py`、`integration.py`、`review_batch.py` |
 | 项目创建、偏好、通用开发与文稿交付 | `project_setup.py`、`projects.py`、`workflow.py` |
-| AI 调用、会话、附件、Notion | `pipeline.py`、`codex_chat.py`、`attachments.py`、`notion_sync.py` |
+| AI 选择、执行、会话和交接 | `providers/`、`board.py` 的 `ask` 和 `switchProvider`、`pipeline.py` 的 `ask`、`codex_chat.py`、`tests/test_providers.py` |
+| 附件、Notion 和清理 | `attachments.py`、`notion_sync.py`、`purge.py` |
 | Nexus 构建、安装、正式发布及内测 | `pipeline.py`、`runner_cache.py`、`installer.py`、`release.py`、`beta_release.py`、`beta_dmg.py` |
 | 页面与回归测试 | `web/`、`tests/`。操作说明见 [README](README.md)，[验证记录](验证记录.md) 只代表当时结果。 |
 
@@ -74,10 +75,16 @@ demo_dir="$(mktemp -d)" && python3 server.py --demo-dir "$demo_dir" --port 47832
 - **依赖和安装**　关联需求可以从前置提交开发、测试，等前置合入后再迁移和按需复测。已测通过不等于已安装。一次只准备一个本机验收版，避免覆盖 Lucas 正在试用的版本。页面改动看已安装版实际画面，必要时按 README 的 `./devops shots` 流程关联本轮实拍。
 - **验收与发布**　工作台负责需求分支、测试、签名和安装。日常沿用正式版本号与构建号。受控构建差异由 Lucas 本机授权，不能据此发布。只有 Lucas 在本机确认对应提交或批次的「验收通过并合并 main」、整批或部分通过，才授权流水线递增版本、正式复测并推送 Nexus main 与标签。不得代点、绕过或沿用历史授权。Notion、对话和演练不能代替验收。内测包与公开发布单独决定。Nexus 的授权不适用于工作台仓库。
 
-## 换 AI 时的边界
+## 换 AI 继续工作
 
-DeepSeek Harness 或 WorkBuddy 可以在本机读本目录、编辑工作台和调用上述命令。新会话通过文件和任务记录接手，不能假定继承 Codex 聊天。用户在新会话里的补充也不会自动写回已有任务。
+**桌面工具接手源码**　用 WorkBuddy、DeepSeek Harness、CodeBuddy 或 Codex 在本机打开这个目录。按本文开头核对 Git 和原任务。每次交接说明本轮目标、用户限制、分支和提交、未提交文件、已验证和未验证的路径、运行版是否已重载。不要把私有对话全文或凭证写入仓库。在外部会话里追问不会自动更新工作台。
 
-交接时，生产任务通过 `board.py` 的 `Board.ask`、`pipeline.py` 的 `ask` 接入 `codex_chat.py` 的 Codex app-server。状态回写另走 `Board.sync_note`。演练与项目偏好补全还会用到 `codex exec`。更换桌面工具不会把上述调用改成 CodeBuddy 或 DeepSeek Harness。
+**工作台派发新任务**　项目选「DevOps 开发平台」可开发工作台本身，选「Nexus」可安排应用开发。先在「调度设置」测试对应 AI，确认结果后按授权设置全局、项目或本条需求的 AI。命令行用 `./devops add --project 'DevOps 开发平台' --ai codebuddy` 从标准输入读取原文，明确排队后才执行。省略项目会发给 Nexus，务必核对。可用 `./devops add --help` 查看本版接入清单。WorkBuddy 可作为外部开发工具，目前工作台的腾讯后台入口是 CodeBuddy CLI。
 
-**后续可选方案，尚未实施**　若 Lucas 决定增加后台选择，建议项目设置默认 AI，新建需求可单独选择，并把所选工具、模型和会话 ID 绑定到该需求。旧任务保留 Codex。跨工具交接需明确选择，重新提供必要上下文，避免自动把源码和附件转给另一家服务。接入时验证结构化输出、会话接续、附件、只读与可写目录、取消、超时及失败恢复。保留原有测试、安装和人工发布权限。另查 `purge.py` 的对话清理和网页里的 Codex 专属链接，避免误操作。
+**同一需求跨 AI 交接**　用户同意更换后，在原卡操作。执行中先暂停该条，等进程和对话同步结束。选择「更换 AI」并确认。新 AI 按原状态继续，在下一次模型调用时收到原要求、反馈、计划、验收条件、可用附件、差异文件和诊断摘要，可读当前独立工作目录。旧会话 ID 保留，不跨工具续用。已暂停或出错的需求还需继续或重试，待验收任务经打回才重新开发。联合任务、已授权合并或正在等待构建授权时不直接更换。没有自动转发或自动重派。
+
+## 新增后台接入模块
+
+1. 参照 `providers/codebuddy.py` 或 `providers/dsh.py` 新建模块，在 `providers/__init__.py` 显式导入并加入 `REGISTRY`。声明稳定的 `ID`、显示名 `NAME`、固定命令 `EXE`、图片能力 `IMAGES`、Codex 深链能力 `CHAT_LINK`。启动复制清单、命令行选项、设置、项目、任务选择器和并行限制共用注册表。不要接收用户传入的可执行路径或命令模板。
+2. 实现 `run`，接收本轮目录、规则、输入、输出 schema、权限、超时、停止信号和可选会话。校验目录、会话和最终成功状态，只有确认归属后才用 `on_thread` 记录会话和可取得的模型名。返回最终 JSON 对象，字段由 `pipeline.ask` 校验。保留只读拆解、限定目录写入、禁用无关工具和取消进程组。错误要明确返回，不能偷偷切到另一家服务。
+3. 仅支持只读回执的工具实现 `receipt`。跨工具不要打开、写入或删除其他后台的会话。登录和模型配置由相应 CLI 管理。测试补全、拆解、修改、续聊、异常输出、暂停、附件和交接，使用临时仓库核验实际文件。工作台继续负责 Git、测试、安装、验收和发布。

@@ -128,7 +128,7 @@ function startProjectWizard(project, openGitHub=false) {
   ];
   const opts = kind=>({interval:60, parallel:2, base:"head", delivery:kind==="work"?"folder":"manual"});
   let step = editing ? 1 : 0, busy = false, original = null, source = editing ? "已保存" : "内置模板";
-  const form = {name:project?.name || "", kind:project?.kind || "dev", directory:project?.repo || "",
+  const form = {provider:project?.provider || "", name:project?.name || "", kind:project?.kind || "dev", directory:project?.repo || "",
     mode:"existing", folder:"", background:project?.background || "", nonce:crypto.randomUUID(),
     brief:project ? (project.prefs ? preferenceText(project.prefs) : project.config || "") : builtin("dev"), inherit:project?.inherit !== false,
     options:project ? {...project.options} : opts("dev"), template:"", templateName:"",
@@ -172,6 +172,7 @@ function startProjectWizard(project, openGitHub=false) {
     return `${editing?`<div class="bound-root">${icon("folder")}<span>${esc(form.directory)}</span>${control("open","打开","flat")}</div>`:""}
       <div class="setup-line"><strong>${kinds[form.kind]}</strong><span class="tag green">${esc(source)}</span>
         <span class="spacer"></span>${saved.length ? setupSelect("template","应用模板",form.template,[["","内置模板"],...saved.map(t=>[t.name,t.name])]):""}</div>
+      ${projectAISelect(form.provider)}
       <p class="brief-hint">可以直接用模板，也可以写一句最在意的事，让 AI 帮你补全。</p>
       <textarea class="field project-brief" name="brief" aria-label="项目偏好" rows="5" maxlength="3000" placeholder="${form.kind==="dev"?"例如，只做网页版，改界面时给我看截图。":"例如，先给一页结论，表格都要注明数据来源。"}">${esc(form.brief)}</textarea>
       <div class="brief-actions"><div class="brief-tags" aria-label="常用要求">${quickChoices().map(([label,text],i)=>
@@ -208,7 +209,7 @@ function startProjectWizard(project, openGitHub=false) {
       ${form.notion==="auto" ? inputField("parent","上级页面链接 · 选填","留空时尝试创建私人项目页",2048)+
         `<p class="small">${kinds[form.kind]}模板 · 项目背景、偏好、独立需求库、验收与交付、${form.kind==="dev"?"版本与发布":"资料与口径"}、项目决策。</p>` :
         form.notion==="bind" ? inputField("page","项目首页链接","须有独立的需求数据库",2048):""}
-      ${connected ? check("auto","允许 Notion 派发后自动调用 Codex")+
+      ${connected ? check("auto","允许 Notion 派发后自动调用项目的 AI")+
         '<p class="small">关闭时只接收，在本机开始。请仅向可信人员开放编辑权限。</p>':""}`;
     return `<div class="service-block">${title("git","GitHub")}
       ${githubUI()}
@@ -232,7 +233,7 @@ function startProjectWizard(project, openGitHub=false) {
         <span class="spacer"></span>${control("rescan","重新核对","flat")}</div>`:""}
       ${info.files.length ? check("confirmBase","确认将上述文件提交到本地 Git，不推送"):""}`;
     return `${changes.length?review:""}<div class="setup-review"><h3>${esc(form.name)}</h3>
-      ${part("项目类型",kinds[form.kind])}${part("本地目录",info.path)}
+      ${part("项目类型",kinds[form.kind])}${part("默认 AI",aiName(form.provider || state.settings.provider))}${part("本地目录",info.path)}
       ${part("Git",info.head?"沿用 "+info.branch+" · "+info.head.slice(0,8):form.mode==="clone"?"随仓库导入":localGit()?"建立本地首个提交":"不初始化")}
       ${form.notion!=="skip"?part("Notion",notion)+part("同步与派发",intervalCopy(form.options.interval)+(form.auto?" · 自动执行":" · 仅接收")):""}
       ${part("GitHub",gh)}${part("并行上限",form.options.parallel+" 个任务")}
@@ -292,7 +293,7 @@ function startProjectWizard(project, openGitHub=false) {
     if(o.base==="github" && form.remote==="create") fail("新仓库还没有远端 main，请先使用本地 main");
   }
   function snapshot() {
-    const payload = {project:projectId,useDocs:form.useDocs, name:form.name.trim(), mode:form.mode, directory:form.directory.trim(),
+    const payload = {provider:form.provider,project:projectId,useDocs:form.useDocs, name:form.name.trim(), mode:form.mode, directory:form.directory.trim(),
       kind:form.kind, remote:form.remote, folder:form.folder.trim(), github:form.github.trim(), background:form.background.trim(),
       prefs:{text:form.brief}, inherit:form.inherit, options:form.options};
     return payload;
@@ -439,7 +440,7 @@ function startProjectWizard(project, openGitHub=false) {
       form.brief=next;
       show(true);
     } else if (action==="ai") {
-      const result=await request("projectAI",snapshot(),"Codex 正在补全项目偏好…");
+      const result=await request("projectAI",snapshot(),aiName(form.provider || state.settings.provider)+" 正在补全项目偏好…");
       if(!result.prefs?.text) throw Error("服务已更新，请保留原文后重新打开向导。");
       original={brief:form.brief,source};
       form.brief=result.prefs.text;source="AI 建议";

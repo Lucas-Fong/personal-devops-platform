@@ -57,6 +57,11 @@
             rows="2"
           ></textarea>
           <div id="prompt-files" aria-live="polite" hidden></div>
+          <div class="ai-choice" id="aiChoice">
+            <label for="taskAI">执行 AI</label>
+            <select id="taskAI" aria-label="本条需求的执行 AI"></select>
+            <small id="taskAIHint"></small>
+          </div>
           <div class="composer-row">
             <span id="picker"></span>
             <button

@@ -9,6 +9,7 @@ import tempfile
 
 import pipeline as p
 import projects
+import providers
 
 DEFAULTS = "用简体中文沟通，结论优先。保护已有成果，涉及发布、删除及权限变更先确认。"
 TEMPLATES = {
@@ -308,15 +309,16 @@ def suggest(board, data):
         output = p.schema(background=p.TEXT, **{k:p.TEXT for k in LABELS})
         prompt += ("background 写项目背景，audience 使用对象，output 交付要求，verify 验收标准，"
                    "limits 工作约定。每项不超过 160 字。")
+    provider = providers.resolve(board.cfg, {}, data.get("provider",board.projects.get(data.get("project"),{}).get("provider","")))
     with tempfile.TemporaryDirectory(prefix="project-brief-") as temp:
         work = Path(temp)/"brief"
         work.mkdir()
         p.git(work,"init","-q","-b","main")
         try:
             answer = p.ask(work, {"context":inputs}, read_only=True, output=output,
-                           instructions=prompt, timeout=100)
+                           instructions=prompt, timeout=100, provider=provider)
         except (p.Invalid,OSError) as exc:
-            raise p.Invalid("AI 补全暂时不可用，请检查本机 Codex 登录和网络。已保留模板，可直接编辑后继续。") from exc
+            raise p.Invalid(providers.get(provider).NAME+" 补全暂时不可用，请检查登录和网络。已保留模板，可直接编辑后继续。") from exc
     if plain_text:
         text = clean(answer.get("text",""),3000)
         check(text,"AI 没有返回项目偏好，原文已保留。")
@@ -366,6 +368,7 @@ def create(board, data):
               "新仓库还没有远端 main，请先选择本地 main")
     background = clean(data.get("background",""),6000)
     project = projects.profile(clean(data["name"],60),kind,"",background,format_prefs(prefs))
+    project["provider"] = providers.choice(data.get("provider",""), inherit=True)
     if info["files"]:
         check(data.get("confirmBase") is True, "请先核对本地首次提交的文件")
     if kind=="dev" and options["base"]=="main" and info["repo"]:
