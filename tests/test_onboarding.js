@@ -49,3 +49,18 @@ test("未启用 Notion 时高级配置隐藏同步周期，分支说明按场景
   assert.match(ctx.branchHelp("main"),/独立/);
   assert.match(ctx.branchHelp("head"),/切换分支/);
 });
+
+test("软件开发可选择分支、联合验收、构建命令、安装和标签，其他类型不继承",()=>{
+  const o={base:"github",delivery:"github",related:true,joint:true,test:"python3 check.py",
+    package:"zip -q preview.zip index.html",artifact:"preview.zip",install:true,tag:true};
+  const dev=ctx.setupAdvanced("dev",o);
+  for(const text of ["GitHub main · 跟随远端","关联开发","联合验收","测试命令","自动打包","产物相对路径",
+      "自动安装到独立目录","验收后推送 GitHub main","自动递增版本号并创建标签"]) assert.ok(dev.includes(text),text);
+  assert.equal((dev.match(/type="checkbox"[^>]+checked/g)||[]).length,6);
+  const nexus=ctx.setupAdvanced("nexus",{},true);
+  assert.match(nexus,/自动复测并合并 GitHub main/);
+  assert.equal((nexus.match(/type="checkbox"[^>]+checked/g)||[]).length,2);
+  assert.doesNotMatch(nexus,/测试命令|打包命令|写入本地需求分支/);
+  assert.doesNotMatch(ctx.setupAdvanced("work",o),/关联开发|联合验收|打包命令/);
+  assert.doesNotMatch(ctx.setupAdvanced("dev",{base:"head",delivery:"manual"}),/type="checkbox"[^>]+checked/);
+});

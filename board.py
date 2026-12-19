@@ -22,6 +22,7 @@ import installer
 import purge
 import projects as profiles
 import project_setup as setup
+import workflow
 
 AI = ("planning", "coding")
 LIMITS = {"limit": 2, "testLimit": 2, "packLimit": 2}
@@ -140,7 +141,10 @@ class Board:
             if j.get("betaBuilding"):
                 self.update(j, j["state"], "本地内测打包中断，未自动重试",
                             betaBuilding=False, betaError="打包中断，请先核对本地安装包目录")
-            if j.get("stopRequested"):
+            if j["kind"]=="dev" and j["state"] in ("release","releasing"):
+                self.update(j,"review","上次发布中断，请核对远端后重新验收",accepted="",approval="",stopRequested="",
+                            error="上次发布中断，未自动重推")
+            elif j.get("stopRequested"):
                 self.finish_stop(j, j["stopRequested"])
             elif j["state"] in ACTIVE:
                 resume = RETRY[j["state"]]
@@ -249,6 +253,11 @@ class Board:
             if "options" in data:
                 opts = setup.settings(project["kind"],data["options"])
                 require(project.get("rootId") or opts.get("delivery","manual")=="manual", "旧项目没有绑定交付目录")
+                if workflow.uses_remote(opts):
+                    require(self.linked and project.get("github"),"请先在本机连接 GitHub 仓库，演练环境不推送")
+                    workflow.destination(self,dict(project=key,kind=project["kind"],destination=project["github"]))
+                if project["kind"]=="dev" and workflow.enabled(opts):
+                    require(project.get("rootId"),"请先绑定软件开发目录")
                 updated["options"] = opts
             self.save_project(updated)
             if self.notion and updated.get("options") != project.get("options"):
@@ -274,7 +283,7 @@ class Board:
         with self.lock:
             free = shutil.disk_usage(self.home).free
             holds = self.main_waits()
-            return copy.deepcopy(dict(settings=self.cfg, distribution=self.distribution.state, main=self.main, version=self.revision, installed=self.local,
+            return copy.deepcopy(dict(settings=self.cfg, reviewPrep=batches.plan(self), distribution=self.distribution.state, main=self.main, version=self.revision, installed=self.local,
                                       buildLimit=BUILD_LIMIT, buildHold=self.build_hold(free),
                                       nextVersion=release.next_version(self.revision) if self.target else "",
                                       syncing=self.syncing or self.sync_requested, warning=self.warning, synced=self.synced,
@@ -284,8 +293,10 @@ class Board:
                                       projects=list(self.projects.values()), notion=self.notion.status if self.notion else {},
                                       template=self.notion.template.get("page") if self.notion else None,
                                       jobs=[dict(j, committing=batches.leader(j) in self.committing, repairInfo=repair_info(j),
+                                                 dependsOn=integration.dependency_id(j, self.jobs, self.main),
                                                  mainWait=holds.get(batches.leader(j), ""),
-                                                 gathering=batches.gather(self, j),
+                                                 waitingReview=batches.parked(self, j),
+                                                 gathering=workflow.gathering(self,j),canJoin=workflow.eligible(self,j),
                                                  canBatch=bool(self.target and self.sync_remote and batches.eligible(self, j, True)),
                                                  canRecoverMerge=j["state"]=="waiting" and j.get("question")==integration.LEGACY,
                                                  testProgress=self.test_progress.get(batches.leader(j)) if j["state"] in ("testing","releasing") else None,
@@ -293,10 +304,13 @@ class Board:
                                                  self.work(j).is_dir() else "") for j in self.jobs.values()]))
 
     def dependency(self, j):
-        key = j.get("dependsOn")
+        key = integration.dependency_id(j, self.jobs, self.main)
         if not key:
             return None
         parent = self.jobs.get(key, {"id":key, "state":"cancelled"})
+        if j.get("kind")=="dev" and (parent["state"]=="done" or
+                (parent["state"]=="archived" and parent.get("previous")=="done")):
+            return None
         return parent if parent and parent["state"] != "published" else None
 
     def main_waits(self):
@@ -312,18 +326,20 @@ class Board:
                                and j["base"] == self.main and not j.get("dependsOn")), None)
         # Reserve just the next installation for an automatic rebuild. A failed,
         # paused or blocked job releases its turn immediately.
-        front = front or next((j for j in jobs if j.get("rechecking") and not self.dependency(j)
+        front = front or next((j for j in jobs if j.get("rechecking") and not batches.parked(self, j) and not self.dependency(j)
                                and j["state"] in ("inbox","planning","ready","coding","verify",
                                                   "testing","packready","packaging")), None)
         holds = {}
         for j in jobs:
             if j["state"] not in ("staged","packready") or not j.get("sha") or not j.get("base"):
                 continue
-            if self.dependency(j):
+            if parent := self.dependency(j):
                 # The tests may run against an unpublished parent. A package
                 # from that base cannot be installed, so wait for publication.
                 if j["state"] == "packready":
-                    holds[j["id"]] = j["dependsOn"]
+                    holds[j["id"]] = parent["id"]
+                continue
+            if batches.parked(self, j):
                 continue
             if j["base"] == self.main and not j.get("dependsOn"):
                 if publishing and j["state"] == "packready":
@@ -339,12 +355,11 @@ class Board:
         # A worker can finish while refresh() is reading main. Check again when its slot closes.
         if not self.sync_remote or not self.synced or self.warning or self.problem or self.cfg["pause"]:
             return
-        batches.auto(self)
         holds = self.main_waits()
         for job in self.jobs.values():
             stage = job["state"]
             if (job["kind"] != "nexus" or stage not in ("verify","packready","staged") or job["id"] in self.running
-                    or batches.leader(job) != job["id"] or job["id"] in holds
+                    or batches.leader(job) != job["id"] or job["id"] in holds or batches.parked(self, job)
                     or not (job.get("sha") or job.get("batch")) or not job.get("base")
                     or job["base"] == self.main or self.dependency(job)):
                 continue
@@ -364,6 +379,8 @@ class Board:
             prior = {k:j.get(k) for k in ("sha","passed","runnerStamp","artifact","checksum","packageStamp")}
         record(j, "inbox", "保留原版本，尝试将改动带到最新 main" if not parent else
                "保留原改动，等待 " + parent + " 的提交后合并", carry=carry,
+               reviewPin=carry["sha"] if not parent and (j["state"] == "staged" or
+                         j.get("reviewPin") == carry["sha"]) else "",
                generation=j["generation"]+1, base="", sha="", accepted="", artifact="", branch="",
                passed=0, question="", error="", fixes=0, fixStages=[], buildFailure=None,
                diagnostic="", manualRepair=False, releaseSHA="", buildReview=None, buildGrant="",
@@ -378,6 +395,8 @@ class Board:
         # Restoring a requirement never repeats an authorization to publish or roll back.
         resume = {"release": "accepted", "rollback": "review"}.get(resume, resume)
         changes = dict(stopRequested="", resume=resume)
+        if j["kind"]=="dev" and resume=="accepted":
+            changes.update(resume="review",accepted="",approval="")
         message = "已" + STOP_LABEL[target]
         if target == "cancelled":
             changes.update(resume="", accepted="")
@@ -409,6 +428,10 @@ class Board:
         if action in ("publishDistribution", "retryDistribution", "stopDistribution"):
             require(remote is None and origin == "local", "内测发布仅由本机用户确认")
             return self.distribution.change(data, origin)
+        if action == "partialAccept":
+            require(remote is None and origin == "local" and "attachments" not in data,
+                    "仅允许在本机工作台确认部分验收")
+            return batches.accept_part(self, data)
         if action in ("previewDelete", "purge"):
             require(remote is None and origin == "local", "仅允许在本机工作台删除需求")
             return purge.handle(self, data)
@@ -439,9 +462,15 @@ class Board:
             if action == "settings":
                 limits = {key: data.get(key, self.cfg[key]) for key in LIMITS}
                 pause = data.get("pause", self.cfg["pause"])
+                automatic = data.get("autoReview", self.cfg.get("autoReview", True))
+                if "autoReview" in data:
+                    require(origin == "local" and remote is None and batches.on_demand(self)
+                            and isinstance(automatic, bool), "仅本机可以设置自动准备验收")
                 require(all(type(n) is int and 1 <= n <= 4 for n in limits.values())
                         and isinstance(pause, bool), "并行数请设为 1 到 4 的整数")
                 self.cfg = dict(limits, pause=pause)
+                if not automatic:
+                    self.cfg["autoReview"] = False
                 self.save("settings", self.cfg)
                 return {}
             if action == "add":
@@ -470,6 +499,11 @@ class Board:
                          steps=[], checks=[], files=[], error="", summary="", question="", passed=0)
                 if project.get("rootId"):
                     j["workflow"] = dict(project["options"])
+                    if workflow.uses_remote(j["workflow"]):
+                        require(project.get("github"), "请先完成 GitHub 仓库连接")
+                        j["destination"] = project["github"]
+                elif kind=="nexus":
+                    j["workflow"] = {k:project.get("options",{}).get(k,True) for k in ("related","joint")}
                 start = "todo" if kind == "manual" else "inbox"
                 if remote and not project["binding"]["auto"] and kind != "manual":
                     start = "paused"
@@ -497,7 +531,8 @@ class Board:
                 else:
                     repo = self.projects[j["project"]]["repo"]
                     require(action != "folder" or repo, "此项目没有绑定源码目录")
-                    folder = Path(repo) if action == "folder" else self.work(j)
+                    folder = Path(repo) if action == "folder" else (
+                        self.build_work(j) if j["kind"]=="dev" and j.get("batch") and j["sha"] else self.work(j))
                     require(folder.is_dir(), "工作目录尚未就绪")
                     if action == "worktree" and self.linked and j["kind"] == "nexus":
                         p.check_link(self.repo, folder, self.branch(j))
@@ -507,6 +542,25 @@ class Board:
             nexus = j["kind"] == "nexus"
             manual = j["kind"] == "manual"
             require(not j.get("stopRequested"), "正在停止当前环节，请稍候")
+            if action in ("joinProject","projectProduct","updateProjectBase","redoProject","detachProject"):
+                require(j["kind"]=="dev" and origin=="local" and remote is None and not busy,"请在本机核对软件需求")
+                if action=="joinProject":
+                    workflow.join(self,j,data)
+                elif action=="projectProduct":
+                    require(s in ("review","done") and j.get("artifact"))
+                    path=workflow.product(self,j,bool(j.get("installedPath")))
+                    p.run(["/usr/bin/open","-R",str(path)],self.home)
+                else:
+                    require(not j.get("batch") and not j.get("accepted"))
+                    if action=="detachProject":
+                        require(j.get("dependsOn") and s in ("inbox","packready") and data.get("parent")==j["dependsOn"])
+                    else:
+                        require(s in ("review","error") and not j.get("dependsOn"))
+                    workflow.migrate(self,j,action,redo=action=="redoProject")
+                return {}
+            if action == "prepareReview":
+                require(origin == "local" and remote is None, "请在本机准备验收")
+                return batches.prepare_review(self, j, data)
             if action == "batchReview":
                 require(origin == "local" and remote is None, "请在本机选择联合验收需求")
                 return batches.request(self, j, data)
@@ -518,14 +572,26 @@ class Board:
                 rows = batches.members(self, j)
                 busy = rows[0]["id"] in self.running
                 batch_label = " · " + "、".join(batch["ids"])
+                if batch.get("partial"):
+                    require(action in ("pause", "resume", "release", "rebase"),
+                            "部分验收仅复测通过项，没有单独的安装包")
                 if action == "splitReview":
                     require(not busy and s in ("verify","packready","staged","review","error","paused"))
-                    batches.split(self, j, "已拆分验收，沿用原需求分支单独复测")
+                    batches.split(self, j, "已拆分验收，保留原分支和有效测试结果")
+                    return {}
+                if not nexus and s == "done" and action=="archive":
+                    record(rows[0],"archived","已归档整批已完成的需求",previous="done")
+                    return {}
+                if not nexus and s=="archived" and action=="restore" and j.get("previous")=="done":
+                    record(rows[0],"done","已恢复整批已完成的需求")
                     return {}
                 if action == "rebase":
-                    require(not busy and s in ("review","accepted","staged") and j["base"] != self.main
+                    require(nexus and not busy and s in ("review","accepted","staged") and j["base"] != self.main
                             and self.main and not self.problem and not self.warning and j.get("releaseSHA") != self.main)
-                    batches.start(self, rows, manual=True)
+                    if batch.get("partial"):
+                        batches.split(self, j, "main 已变化，已保留通过项的原分支，请重新准备验收", stale=True)
+                    else:
+                        batches.start(self, rows, manual=True)
                     return {}
                 require(action in ("feedback","accept","release","resume","pause","rollback","reinstall","launch","reveal"),
                         "请先拆分联合验收，再单独操作需求")
@@ -572,7 +638,7 @@ class Board:
                             or any(x["state"] in ("installing","rollingback") for x in self.jobs.values())
                             or p.verify(self.target) != j.get("checksum")):
                         dest = "staged"
-                if self.target and dest == "staged":
+                if nexus and self.target and dest == "staged":
                     # A resumed review may queue behind a newer candidate. Only an explicit
                     # installation retry may authorize replacing an unknown local build.
                     if j["resume"] == "staged":
@@ -619,7 +685,7 @@ class Board:
                     record(j, dest, "已补充要求，沿用当前任务", feedback=feedback, error="", question="",
                                 accepted="", passed=0, fixes=0, fixStages=[], buildFailure=None,
                                 diagnostic=diagnostic, manualRepair=False, artifact="", releaseSHA="",
-                                priorBuild=None, rechecking=False, reused=[], testedSHA="", packageStamp=None,
+                                priorBuild=None, rechecking=False, reused=[], testedSHA="", packageStamp=None, reviewPin="",
                                 context=self.context(j["project"]), attachments=saved, buildReview=None)
             elif action == "archive":
                 require(s in ("inbox","ready","verify","packready","paused","waiting","error","review","accepted","staged","todo","doing","done"))
@@ -670,12 +736,15 @@ class Board:
                             base="", sha="", accepted="", artifact="", passed=0, question="", error="", fixes=0,
                             diagnostic="", fixStages=[], buildFailure=None, manualRepair=False,
                             summary="", steps=[], checks=[], files=[], releaseSHA="", stat="", carry=None,
-                            conflicts=[], dependsOn="", dependencyBase="", touches=[], plannedDependent=False,
+                            conflicts=[], dependsOn="", dependencyBase="", touches=[], plannedDependent=False, reviewPin="",
                             buildReview=None, buildGrant="", priorBuild=None, rechecking=False, reused=[],
                             testedSHA="", packageStamp=None)
             elif action == "accept" and not nexus:
                 require(origin == "local" and remote is None, "请在本机验收")
                 require(s == "review")
+                if j["kind"]=="dev" and workflow.enabled(j.get("workflow",{})):
+                    workflow.accept(self,j,data)
+                    return {}
                 message = setup.deliver(self.projects[j["project"]], self.work(j), j, data.get("confirm"))
                 record(j, "done", message)
             elif action == "accept":
@@ -716,7 +785,7 @@ class Board:
                         (j["base"] == self.main or (j.get("releaseSHA") and j["releaseSHA"] == self.main)))
                 require(data.get("confirm") == "推送 main " + j["sha"] + batch_label, "确认记录与验收提交不一致")
                 require(text and not self.cfg["pause"], "请填写版本号并恢复调度")
-                if j.get("releaseSHA"):
+                if j.get("releaseSHA") or (batch and batch.get("partial")):
                     require(text == j["number"], "存在待核实的推送，请沿用原版本号重试")
                 record(j, "release", "已授权推送该提交，正在等待发布复核", number=text, error="")
             elif action in ("reveal", "launch"):
@@ -873,6 +942,7 @@ class Board:
     def select(self):
         if self.cfg["pause"]:
             return
+        workflow.schedule(self)
         active = [self.jobs[k] for k in self.running]
         # Builds use private export directories. Only installation, rollback and
         # main publication share a slot. An explicit beta build stays exclusive.
@@ -885,21 +955,31 @@ class Board:
         holds = self.main_waits()
         # Expanding the installed review retains its place. Never replace a
         # different review, and release the slot on pause or failure.
-        reserved = next((x["id"] for x in self.jobs.values() if x.get("batch") and x["batch"]["manual"]
+        reserved = next((x["id"] for x in self.jobs.values() if x["kind"]=="nexus" and x.get("batch") and x["batch"]["manual"]
                          and batches.leader(x) == x["id"] and x["base"] == self.main
                          and x["state"] in ("verify","testing","packready","packaging","staged")), "")
-        developing = [x for x in self.jobs.values() if x["id"] not in holds
+        developing = [x for x in self.jobs.values() if x["id"] not in holds and not batches.parked(self, x)
                       and x["state"] in ("coding","verify","testing","packready","packaging")]
         order = {"rollback": -2, "release": -1, "staged": 0, "packready": 1, "verify": 2, "ready": 3, "inbox": 4}
         waiting = [x for x in self.jobs.values() if x["state"] in QUEUE
                    and x["id"] == batches.leader(x) and x["id"] not in self.running
-                   and x["id"] not in holds and not batches.gather(self, x)]
+                   and x["id"] not in holds and not batches.parked(self, x) and not workflow.gathering(self,x)]
         if any(x["state"] in ("verify","packready") for x in waiting):
             build_available = not beta and not self.build_hold(shutil.disk_usage(self.home).free)
         else:
             build_available = False
         for j in sorted(waiting, key=lambda v: (v["state"] != "release", not v["priority"], order[v["state"]], v["created"], v["id"])):
             s = j["state"]
+            if j["kind"]=="dev" and s in ("verify","packready","staged","release"):
+                if s=="verify" and build_available and testing<self.cfg["testLimit"]:
+                    return j,"testing"
+                if s=="packready" and not j.get("dependsOn") and build_available and packaging<self.cfg["packLimit"]:
+                    return j,"packaging"
+                if s=="staged" and not beta and not replacing and not releasing:
+                    return j,"installing"
+                if s=="release" and not releasing and not replacing and not beta:
+                    return j,"releasing"
+                continue
             if j.get("batch") and s in batches.READY and (j["base"] != self.main or self.problem
                     or self.warning or self.sync_requested or self.syncing or not self.synced):
                 continue
@@ -909,7 +989,7 @@ class Board:
             elif s == "staged":
                 if reserved and reserved != j["id"]:
                     continue
-                if (not beta and not replacing and not releasing and not j.get("dependsOn") and self.target and not self.problem and not self.sync_requested
+                if (not beta and not replacing and not releasing and not self.dependency(j) and not j.get("dependsOn") and self.target and not self.problem and not self.sync_requested
                         and not self.syncing and j["base"]==self.main and not any(
                             x["kind"] == "nexus" and x["state"] in ("review","release","rollback") for x in self.jobs.values())):
                     return j, "installing"
@@ -917,6 +997,11 @@ class Board:
                 if not beta and not replacing and not releasing:
                     return j,"rollingback"
             elif s == "packready":
+                if batches.on_demand(self) and (self.sync_requested or self.syncing or not self.synced
+                        or self.warning or self.problem or replacing or releasing or any(
+                            x["kind"] == "nexus" and x["state"] in ("review","rollback","release")
+                            for x in self.jobs.values())):
+                    continue
                 if (build_available and packaging < self.cfg["packLimit"]
                         and (not self.sync_remote or (not j.get("dependsOn") and j["base"] == self.main))):
                     return j, "packaging"
@@ -936,7 +1021,7 @@ class Board:
                     return j, "planning"
                 if not any(x["project"] == j["project"] and x["area"] == j["area"]
                            and x["id"] != j.get("dependsOn") and not (
-                               j["kind"] == "nexus" and integration.paths(j) and integration.paths(x)
+                               (j["kind"] == "nexus" or j.get("workflow",{}).get("related")) and integration.paths(j) and integration.paths(x)
                                and not integration.related(j, x)) for x in developing):
                     return j, "coding"
 
@@ -951,6 +1036,8 @@ class Board:
                 if self.sync_requested:
                     continue
                 self.migrate_outdated()
+                if not self.sync_requested:
+                    batches.schedule_one(self)
                 if self.sync_requested:
                     continue
                 self.wake.clear()
@@ -958,7 +1045,10 @@ class Board:
                 while chosen := self.select():
                     j, stage = chosen
                     stop = self.running[j["id"]] = threading.Event()
-                    self.update(j, stage, {"planning":"正在迁移已有改动" if j.get("carry") else "Codex 正在拆解需求",
+                    dev_message = {"testing":"正在核对需求提交和测试配置","packaging":"正在打包项目产物",
+                                   "installing":"正在安装到项目独立目录","releasing":"正在复核验收提交和 GitHub 目标"}
+                    self.update(j, stage, dev_message[stage] if j["kind"]=="dev" and stage in dev_message else
+                                       {"planning":"正在迁移已有改动" if j.get("carry") else "Codex 正在拆解需求",
                                         "coding":"Codex 正在合并冲突" if j.get("conflicts") else "Codex 正在独立目录执行",
                                         "installing":"备份并更新本机 Nexus","rollingback":"正在恢复上一安装版",
                                         "testing":"正在准备联合测试版" if j.get("batch") and not j["sha"] else "正在运行全部 Nexus 自动测试",
@@ -978,14 +1068,14 @@ class Board:
                     origin="local" if manual else "auto", operation="repair",
                     diagnostic=repair_context(j, issue, error), fixStages=stages, fixes=len(stages),
                     error="", question="", passed=0, accepted="", artifact="", checksum="", releaseSHA="",
-                    priorBuild=None, reused=[], testedSHA="", packageStamp=None)
+                    priorBuild=None, reused=[], testedSHA="", packageStamp=None, reviewPin="")
 
     def verification_failed(self, j, error, *, conflict=False):
         stage, kind = j["state"], p.build_error_kind(error)
         if j.get("batch"):
             with self.lock:
                 if not j["batch"]["manual"] and not j.get("stopRequested") and (conflict or kind):
-                    batches.split(self, j, "联合验证未通过，已拆分单独复测 · " + error[:250], origin="auto")
+                    batches.split(self, j, "联合验证未通过，已拆分并保留独立测试结果 · " + error[:250], origin="auto")
                 else:
                     self.update(j, "error", "联合构建未完成 · " + error[:180], error=error, resume="verify")
             return
@@ -1029,7 +1119,15 @@ class Board:
                 self.verification_failed(j, error[:3600], conflict=isinstance(exc, batches.Conflict))
                 return
             error = error[-1600:]
-            if stage == "releasing":
+            if j["kind"]=="dev" and stage=="releasing":
+                self.update(j,"review","推送未核实，请核对后重新验收",error=error,accepted="",approval="")
+            elif j["kind"]=="dev" and stage in ("testing","packaging","installing"):
+                with self.lock:
+                    if j.get("batch") and not j["batch"]["manual"] and not j.get("stopRequested"):
+                        batches.split(self,j,"联合验证未通过，已拆分 · "+error[:160],origin="auto")
+                    else:
+                        self.update(j,"error","项目验证失败 · "+error[:180],error=error,resume="verify")
+            elif stage == "releasing":
                 self.update(j, "accepted", "正式发布未完成，请核对原因", error=error)
             else:
                 self.update(j, "error", "需要处理 · "+error[:180], error=error, resume=RETRY[stage])
@@ -1087,7 +1185,7 @@ class Board:
         else:
             with self.lock:
                 parent, overlap = integration.predecessor({**j, **result}, self.jobs)
-                if parent and not j["sha"] and not j.get("dependsOn") and not p.git(work,"status","--porcelain"):
+                if parent and j.get("workflow",{}).get("related",True) and not j["sha"] and not j.get("dependsOn") and not p.git(work,"status","--porcelain"):
                     self.update(j, "inbox", f"与 {parent} 关联，等待其提交 · " + "、".join(overlap),
                                 dependsOn=parent, plannedDependent=True, generation=j["generation"]+1,
                                 base="", branch="", dependencyBase="", **result)
@@ -1129,14 +1227,18 @@ class Board:
                                               j["id"]+" "+j["title"], grant=grant, approving=bool(approval))
         except p.BuildReview as exc:
             message = "构建改动已变化，请重新核对" if approval else "构建改动已准备好，等待本机授权"
-            self.update(j, "waiting", message, buildReview=exc.review, carry=None, conflicts=[], passed=0, retryPolicy=False,
+            self.update(j, "waiting", message, buildReview=exc.review, carry=None, conflicts=[], passed=0, retryPolicy=False, reviewPin="",
                         question=message+"。请在本机工作台查看差异并授权，或补充修改要求。",
                         accepted="", artifact="", releaseSHA="", error="", **details)
             return
         message = ("已授权构建改动并提交到本地分支" if approval else
                    "已处理合并冲突，等待全量复测" if j.get("conflicts") else
                    "原改动已完整应用，核对构建输入" if migrated else "改动已提交到本地需求分支")
+        # Only a clean replay of the requested delta can carry the request to a new SHA.
+        requested = (migrated and not approval and not j.get("conflicts") and j.get("reviewPin")
+                     and j["reviewPin"] == (j.get("carry") or {}).get("sha"))
         self.update(j, "verify", message+" · "+sha[:8], sha=sha, files=files, stat=stat,
+                    reviewPin=sha if requested else "",
                     passed=0, error="", question="", diagnostic="", manualRepair=False, buildFailure=None,
                     priorBuild=j.get("priorBuild") if migrated and not j.get("conflicts") and not approval else None,
                     testedSHA="", packageStamp=None, reused=[], runnerStamp=None, checksum="",
@@ -1157,6 +1259,12 @@ class Board:
             p.export_tree(work, build, j["sha"])
             keys = runner_cache.evidence(build, j["sha"]) if self.target else {}
             prior = j.get("priorBuild") or {}
+            if j.get("batch") and not prior:
+                # The leader's runner may still match the combined checkout. Never
+                # transfer a pass count when the complete test inputs differ.
+                pin = j["batchSource"]
+                if pin.get("testedSHA") == pin["sha"]:
+                    prior = pin
             cache = runner_cache.RunnerCache(self.home, j["id"])
             runner = cache.restore_migration(build, keys, prior)
             stamp = None
@@ -1186,15 +1294,21 @@ class Board:
                 require(passed >= max(x["batchSource"].get("passed") or 0 for x in batches.members(self, j)),
                         "联合验证通过项目数少于原构建，已停止打包")
         proof = dict(passed=passed, runnerStamp=stamp, testedSHA=j["sha"])
-        if app := runner_cache.prior_app(self.home, j, keys, "bundle"):
+        pending = batches.needs_request(self, j)
+        if not pending and (app := runner_cache.prior_app(self.home, j, keys, "bundle")):
             self.stage_candidate(j, str(app), prior["checksum"], keys, reused + ["签名包"], **proof)
             return
         message = "输入一致，沿用测试结果" if "测试结果" in reused else (
             "复用测试程序，全量复测通过" if runner else "自动测试通过")
-        self.update(j, "packready", f"{message} {passed} 项，等待打包", reused=reused, **proof)
+        parent = self.dependency(j) if pending else None
+        next_step = ("等待 " + parent["id"] + " 合入 main" if parent else
+                     "等待自动准备单项验收" if pending and self.cfg.get("autoReview", True) else
+                     "等待在功能验收中准备本机版本" if pending else "等待打包")
+        self.update(j, "packready", f"{message} {passed} 项，{next_step}", reused=reused, **proof)
 
     def package(self, j, stop):
         # The next worker may start after a pause, restart or main update.
+        require(not batches.needs_request(self, j), "请先在本机准备验收")
         require(j.get("passed") and j.get("sha") and j.get("testedSHA") == j["sha"],
                 "待打包提交与测试记录不符，请重新测试")
         self.check_work(j)
@@ -1203,6 +1317,9 @@ class Board:
             build = Path(td)
             p.export_tree(self.build_work(j), build, j["sha"])
             keys = runner_cache.evidence(build, j["sha"]) if self.target else {}
+            if app := runner_cache.prior_app(self.home, j, keys, "bundle"):
+                self.stage_candidate(j, str(app), j["priorBuild"]["checksum"], keys, j.get("reused", []) + ["签名包"])
+                return
             old = runner_cache.prior_app(self.home, j, keys, "binary")
             reuse = {}
             if old:
@@ -1265,8 +1382,11 @@ class Board:
             batches.verify(self, j, releasing=True)
         else:
             self.check_work(j)
-        require(j["accepted"] == j["sha"] and j["passed"] and not self.problem, "缺少有效验收记录")
-        require(p.verify(Path(j["artifact"])) == j["checksum"], "验收包已变化")
+        partial = (j.get("batch") or {}).get("partial")
+        minimum = partial["minimum"] if partial else j["passed"]
+        require(j["accepted"] == j["sha"] and minimum > 0 and not self.problem, "缺少有效验收记录")
+        if not partial:
+            require(p.verify(Path(j["artifact"])) == j["checksum"], "验收包已变化")
         url = release.destination()
         if not j.get("releaseSHA"):
             require(j["base"] == self.main, "main 已变化，请更新后重新验收")
@@ -1278,11 +1398,12 @@ class Board:
         with tempfile.TemporaryDirectory(prefix="nexus-release-", dir="/private/tmp") as td:
             root = Path(td)
             p.export_tree(repo, root, j["releaseSHA"])
-            runner = cache.restore(root, j["sha"], j.get("runnerStamp"))
+            runner = None if partial else cache.restore(root, j["sha"], j.get("runnerStamp"))
             self.update(j, "releasing", "测试程序校验通过，复用编译结果并全量复测" if runner
                         else "无可用缓存，重新编译并全量复测")
             count = p.test_build(root, runner=runner, stop=stop, progress=self.report_tests(j, bool(runner)))
-            require(count >= j["passed"], f"发布复测只通过 {count} 项，少于验收时的 {j['passed']} 项，已停止推送")
+            baseline = "通过项独立测试时" if partial else "验收时"
+            require(count >= minimum, f"发布复测只通过 {count} 项，少于{baseline}的 {minimum} 项，已停止推送")
         with self.lock:
             self.test_progress.pop(j["id"], None)
         self.update(j, "releasing", f"发布复测 {count} 项通过，检查远端并原子推送 main 与标签")
@@ -1291,6 +1412,6 @@ class Board:
         with self.lock:
             self.sync_requested = True
             self.update(j, "published", "已核实远端 main 与 v"+j["number"]+" · "+j["releaseSHA"][:8],
-                        runnerStamp=None)
+                        runnerStamp=None, **(dict(passed=count, testedSHA=j["releaseSHA"]) if partial else {}))
         cache.discard()
 

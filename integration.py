@@ -15,6 +15,9 @@ LEGACY = "无法直接沿用旧改动。可补充处理要求，或选择基于�
 
 def paths(job):
     names = job.get("files") if job.get("sha") else job.get("touches")
+    if job.get("kind") == "dev":
+        return {s for s in (names or [])[:100] if s and not s.startswith(("/", ".")) and
+                not set("*?[]") & set(s) and ".." not in Path(s).parts and s not in ("README.md","AGENTS.md")}
     return {s for s in (names or [])[:100] if s.startswith("Sources/") and s.endswith(".swift")}
 
 
@@ -26,6 +29,8 @@ def subjects(job):
 def related(job, other):
     a, b = paths(job), paths(other)
     common = a & b
+    if job.get("kind") == "dev":
+        return sorted(common)[:4]
     features = subjects(job) & subjects(other)
     # The shared window controller alone is not evidence of a dependency.
     common.discard("Sources/NotchUsage/PopupWorkspaceSettingsWindowController.swift")
@@ -34,19 +39,47 @@ def related(job, other):
     return sorted(features)[:3] if not a or not b else []
 
 
+def dependency_id(job, jobs, main):
+    """An exact unpublished base is a dependency even if an old record lost its link."""
+    key = job.get("dependsOn")
+    if key or job.get("kind") != "nexus" or job["state"] in ("published", "archived", "cancelled"):
+        return key or ""
+    base = (job.get("batchSource") or job).get("base")
+    if not base or base == main:
+        return ""
+    for other in jobs.values():
+        if (other["id"] != job["id"] and other.get("kind") == "nexus"
+                and other["project"] == job["project"] and other["state"] != "published"
+                and base in (other.get("sha"), (other.get("batchSource") or {}).get("sha"))):
+            return other["id"]
+    return ""
+
+
 def predecessor(job, jobs):
     """Choose a previously planned, overlapping task. Prefer the end of an existing chain."""
     matches = {}
+    # A reference alone can be a comparison. Only an explicit prerequisite takes
+    # precedence over predicted file overlap.
+    named = set()
+    if job.get("kind", "nexus") == "nexus":
+        named = set(re.findall(r"(?:^|[，。；、\s])(?:依赖|基于|接着|接续)\s*(N-\d+)(?!\d)",
+                               job.get("request", "").upper()))
     for other in jobs.values():
-        if (other["id"] == job["id"] or other["kind"] != "nexus" or other["project"] != job["project"]
+        if (other["id"] == job["id"] or other["kind"] != job.get("kind","nexus") or other["project"] != job["project"]
+                or (other["kind"] == "dev" and (other.get("workflow") != job.get("workflow")
+                    or other.get("destination") != job.get("destination")))
                 or other.get("batch")
                 or other["state"] not in CANDIDATE | {"ready", "coding"}):
             continue
         overlap = related(job, other)
-        if overlap and not cycle(job["id"], other["id"], jobs):
+        if other["id"] in named and not cycle(job["id"], other["id"], jobs):
+            matches[other["id"]] = ["需求中指定的前置任务"]
+        elif overlap and not cycle(job["id"], other["id"], jobs):
             matches[other["id"]] = overlap
     if not matches:
         return "", []
+    if named.intersection(matches):
+        matches = {k:v for k,v in matches.items() if k in named}
     parents = {jobs[k].get("dependsOn") for k in matches}
     chosen = max(matches.keys() - parents, key=lambda k: (jobs[k]["created"], k))
     return chosen, matches[chosen]

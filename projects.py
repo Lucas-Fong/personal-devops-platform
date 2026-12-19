@@ -51,24 +51,41 @@ def prepare(project, work, j, stop):
 
 
 def run(board, j, stage, stop):
+    import workflow
     work = board.work(j)
     project = board.projects[j["project"]]
     if project.get("rootId"):
         from project_setup import bound_folder
         bound_folder(project)
     dev = project["kind"] == "dev"
+    opts = j.get("workflow",{})
+    advanced = dev and workflow.enabled(opts)
+    if dev and stage not in ("planning","coding"):
+        return workflow.run(board,j,stage,stop)
     policy = RULES + "\n仅在开发、撰写或返修环节，" + (CODE if dev else WRITE)
     data = {k: j.get(k) for k in ("request", "feedback", "steps", "checks", "summary", "document", "context")}
     if stage == "planning":
-        base = prepare(project, work, j, stop)
-        board.update(j, stage, "已准备独立工作目录", base=base, branch="codex/" + j["id"].lower())
-        plan = board.ask(j, data, plan=True, instructions=RULES + p.PLANNING, output=PLAN,
+        if advanced or j.get("carry"):
+            if workflow.plan(board,j,stop):
+                return
+        else:
+            base = prepare(project, work, j, stop)
+            board.update(j, stage, "已准备独立工作目录", base=base, branch="codex/" + j["id"].lower())
+        schema = PLAN
+        if opts.get("related"):
+            schema = p.schema(**PLAN["properties"],touches=p.LIST)
+            data["影响范围"] = "在 touches 中列出最多 16 个预计修改文件的仓库相对路径。不确定则留空。"
+        plan = board.ask(j, data, plan=True, instructions=RULES + p.PLANNING, output=schema,
                          thread_rules=policy, stop=stop)
+        if opts.get("related") and not plan["question"] and workflow.after_plan(board,j,plan):
+            return
         board.update(j, "waiting" if plan["question"] else "ready",
                      "需要补充信息" if plan["question"] else "已拆解，等待执行", **plan)
         return
     if stage != "coding" or not work.is_dir():
         raise p.Invalid("缺少项目工作目录")
+    if j.get("dependsOn"):
+        data["前置需求"] = j["dependsOn"]
     result = board.ask(j, data, instructions=RULES + (CODE if dev else WRITE), thread_rules=policy,
                        output=p.RESULT if dev else DRAFT, read_only=not dev, stop=stop)
     if result["question"]:
@@ -78,6 +95,10 @@ def run(board, j, stage, stop):
         sha, files, stat = p.record_changes(work, j["base"], j["sha"] or j["base"],
                                              j["id"] + " " + j["title"], generic=True)
         result.update(sha=sha, files=files, stat=stat)
+        if advanced:
+            board.update(j,"verify","改动已提交到独立分支 · "+sha[:8], rounds=j["rounds"]+1,
+                         error="",testedSHA="",artifact="",installedPath="",number="",**result)
+            return
         message = "已检查 Git 差异，等待人工测试和验收。未合并或推送"
     else:
         if not result["document"].strip():

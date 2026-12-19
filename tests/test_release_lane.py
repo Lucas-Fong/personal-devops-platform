@@ -224,9 +224,16 @@ class ReleaseLane(unittest.TestCase):
             package.assert_not_called()
         self.assertEqual((j["state"],j["resume"]), ("error","verify"))
 
-    def test_main_change_discards_pending_pack_and_retains_changes(self):
+    def test_main_change_migrates_only_requested_pack_and_retains_changes(self):
         j = self.job("packready", sha="candidate", testedSHA="candidate", passed=42)
         self.b.main, self.b.sync_remote, self.b.synced = "new", True, "confirmed"
+        self.b.migrate_outdated()
+        self.assertEqual((j["state"],j["passed"],j["sha"]), ("packready",42,"candidate"))
+        self.assertIsNone(self.b.select())
+        pins = self.b.view()["reviewPrep"]["groups"][0]
+        self.b.change(dict(action="prepareReview",id=j["id"],rev=j["rev"],members=pins,main="new"))
+        self.assertIsNone(self.b.select())
+        self.b.sync_requested = False
         self.b.migrate_outdated()
         self.assertEqual((j["state"],j["passed"],j["carry"]["sha"]), ("inbox",0,"candidate"))
 

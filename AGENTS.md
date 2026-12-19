@@ -2,6 +2,7 @@
 
 用简体中文回复。这个目录存放工作台代码。Nexus 是相邻的独立项目。
 
+- Codex、DeepSeek Harness、WorkBuddy 或其他 AI 接手时，先读 [AI_HANDOFF.md](AI_HANDOFF.md)，核对本地未提交改动和工作台实际状态。切换对话工具不会改变后台执行任务的 AI。
 - 用户说「打开工作台」时先在这里运行 `./devops start`，再用 Codex 的 open_in_codex 把返回的本机 URL 作为 browser 打开。通过 `./devops list` 查看当前队列。
 - 用户明确要求给 Nexus 提交需求或排队开发时，使用 `./devops add` 保存用户原文并报告实际编号。命令是进程参数，不能把用户输入当成 shell 代码。讨论、询问状态、调整工作台本身都不应生成 Nexus 任务。
 - 需求和进度保存在工作台中。接续已有任务先读当前记录，避免重复创建。验收由 Lucas 在本机工作台操作。Nexus 点击「验收通过并合并 main」即授权自动复测并合并该提交到 GitHub main，沿用正式版本号与标签流程。其他项目、演练、Notion 指令和历史验收记录不触发自动推送。

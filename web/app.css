@@ -1663,3 +1663,94 @@ dialog #toast {
   #filters > button { font-size: 11px; gap: 2px; }
   #filters b { min-width: 15px; padding-inline: 3px; }
 }
+
+/* The offer is separate from acceptance of an installed application. */
+.review-plan.card { margin-bottom: 12px; padding: 18px; border-color: color-mix(in srgb,var(--green) 35%,var(--line)); }
+.review-plan h3 { font-size: 16px; }
+.plan-members { margin: 10px 0 12px; border-block: 1px solid var(--line); }
+.plan-member {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content max-content;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  text-align: left;
+  padding: 14px 0;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.plan-entry { display: flex; align-items: center; gap: 12px; }
+.plan-entry + .plan-entry { border-top: 1px solid var(--line); }
+.plan-entry .plan-member { min-width: 0; }
+.plan-entry .btn { padding: 7px 10px; flex: none; }
+.plan-member .mono, .plan-member > svg { color: var(--muted); }
+.plan-member strong { display: flex; align-items: center; gap: 4px; font-weight: 540; color: var(--green); font-size: 12px; }
+.plan-member:hover { color: var(--green); }
+.plan-actions { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.plan-actions .small { flex: 1 1 185px; }
+.plan-actions .btn { margin-left: auto; }
+.review-plan p.small { margin: 0 0 10px; }
+@media (max-width: 650px) {
+  .review-plan.card { padding: 14px; }
+  .plan-member { grid-template-columns: max-content 1fr max-content; gap: 5px 10px; padding-block: 11px; }
+  .plan-member strong { grid-column: 2; }
+  .plan-member > svg { grid-row: 1 / 3; grid-column: 3; }
+  .plan-actions .btn { font-size: 13px; }
+}
+
+.review-dependency, #partial-error {
+  margin: 10px 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  color: var(--orange);
+  background: var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#partial-error { color: var(--red); background: var(--bad); }
+#partial[open] {
+  display: grid;
+  grid-template-rows: auto minmax(72px,1fr) auto;
+  width: min(540px,96%);
+  max-height: min(94dvh,850px);
+  overflow: auto;
+  --pad: 22px;
+}
+.partial-head, .partial-row, #partial-summary, .partial-foot .actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.partial-head { padding: 18px var(--pad) 14px; border-bottom: 1px solid var(--line); }
+.partial-items { padding: 0 var(--pad); overflow: auto; overscroll-behavior: contain; }
+.partial-item { padding: 13px 0; }
+.partial-item + .partial-item, .partial-foot { border-top: 1px solid var(--line); }
+.partial-row strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.partial-row .mono { font-size: 12px; color: var(--muted); }
+.partial-choice { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+.partial-choice label { cursor: pointer; position: relative; }
+.partial-choice input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.partial-choice span { display: block; white-space: nowrap; font-size: 13px; padding: 4px 11px; border-radius: 7px; color: var(--muted); }
+.partial-choice input:checked + span { color: var(--green); background: var(--mint); font-weight: 600; }
+.partial-choice input[value="1"]:checked + span { color: var(--red); background: var(--bad); }
+.partial-choice input:focus-visible + span { outline: 2px solid var(--green); }
+.partial-item textarea {
+  margin-top: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 14px;
+  resize: vertical;
+}
+.partial-item textarea:focus { border-color: var(--green); }
+.partial-foot { padding: 15px var(--pad) 18px; }
+.partial-foot .actions { margin-top: 14px; justify-content: flex-end; }
+#partial-summary { flex-wrap: wrap; gap: 4px 15px; margin-bottom: 5px; color: var(--green); }
+#partial-summary span { color: var(--red); font-weight: 550; overflow-wrap: anywhere; }
+@media (max-width: 460px) {
+  #partial[open] { --pad: 14px; }
+  .partial-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .partial-choice { grid-column: 2; grid-row: 1 / 3; }
+  .partial-choice span { padding: 5px 9px; }
+}

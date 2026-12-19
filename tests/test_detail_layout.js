@@ -337,3 +337,58 @@ test("已合入的并行需求只显示来源，不再要求联合发布",()=>{
   assert.match(render({state:"staged",canBatch:true},[live]),/与 N-001 一起验收/);
   assert.doesNotMatch(render({state:"staged",canBatch:false},[live]),/一起验收/);
 });
+
+test("独立测试完成后详情只允许准备本机版本，未安装不能验收通过",()=>{
+  const job={state:"packready",passed:630,waitingReview:true,sha:"candidate",rev:9};
+  state.reviewPrep={groups:[[{id:"N-003",sha:job.sha,rev:job.rev}]],hold:""};
+  try {
+    const html=render(job);
+    ordered(html,"待准备验收","630 项测试通过","准备本机验收","沿用本轮测试结果",'data-do="prepareReview"',"打包并安装");
+    assert.doesNotMatch(html,/data-do="accept"|签名已核验/);
+    state.reviewPrep.hold="调度已暂停";
+    assert.doesNotMatch(render(job),/data-do="prepareReview"/);
+    state.reviewPrep.hold="";
+    assert.match(render({...job,base:"old"}),/先更新到最新 main/);
+  } finally { delete state.reviewPrep; }
+});
+
+test("通用发布确认锁定仓库、版本和每个成员，未开启测试不显示通过",()=>{
+  const j={kind:"dev",project:"p",state:"review",sha:"abc",destination:"sample/repo",number:"0.1.2",
+    workflow:{base:"github",delivery:"github",tag:true,joint:true},batch:{ids:["D-001","D-002"]}};
+  assert.equal(scope.deliveryConfirmation(j),"github abc sample/repo v0.1.2 D-001、D-002");
+  assert.doesNotMatch(scope.progressLine(j,false),/测试通过|已安装/);
+  assert.match(scope.progressLine({...j,state:"releasing"},false),/sample\/repo/);
+  assert.equal(scope.deliveryConfirmation({...j,batch:null,workflow:{delivery:"main"}}),"main abc");
+});
+
+test("联合验收允许逐条打回，确认绑定精确成员、版本和提交",()=>{
+  state.installed={sha:"reviewed",hash:"hash"};
+  const common={state:"review",kind:"nexus",sha:"reviewed",testedSHA:"reviewed",passed:123,checksum:"hash",
+    batch:{key:"batch",ids:["N-003","N-004"]},rev:1,files:["Common.swift"]};
+  const html=render({...common,batchSource:{sha:"a"}},[{...common,id:"N-004",title:"项目<一>",batchSource:{sha:"b"}}]);
+  ordered(html,"部分验收","全部通过并合并 main");
+  const snap={rows:state.jobs,job:state.jobs[0],number:state.nextVersion,main:"base"};
+  const panel=scope.partialMarkup(snap);
+  ordered(panel,"部分验收","N-003 打回","N-003 打回原因","项目&lt;一&gt;","不重新打包","仍保留含打回项");
+  for(const invalid of [{},{"N-003":" "},{"N-003":"a","N-004":"b"}])
+    assert.ok(scope.partialDecision(snap,invalid).problem);
+  const picked=scope.partialDecision(snap,{"N-003":"有问题"});
+  assert.equal(picked.problem,"");
+  assert.match(picked.caution,/同一文件/);
+  assert.deepEqual(JSON.parse(JSON.stringify(picked.payload)),{
+    main:"base", members:[["N-003",1,"a"],["N-004",1,"b"]],returns:{"N-003":"有问题"},
+    confirm:"合并 main reviewed v1.4.1 · 通过 N-004 · 打回 N-003"
+  });
+  state.jobs[1].dependsOn="N-003";
+  assert.match(scope.partialDecision(snap,{"N-003":"有问题"}).problem,/N-004 依赖 N-003/);
+  assert.match(scope.dependencyNotice([state.jobs[0]]),/N-004 依赖 N-003/);
+  state.jobs[1].state="cancelled";
+  assert.equal(scope.dependencyNotice([state.jobs[0]]),"");
+});
+test("部分验收后不提供原混合包的安装和回退操作",()=>{
+  state.installed={sha:"reviewed"};
+  const html=render({state:"accepted",sha:"subset",accepted:"subset",number:"1.0.1",
+    batch:{key:"sub",ids:["N-003"],partial:{reviewed:"reviewed",rejected:["N-001"]}}});
+  ordered(html,"部分验收 · 通过 1 项","已打回 N-001","本机仍是包含打回项的测试版");
+  assert.doesNotMatch(html,/data-do="(reinstall|rollback|reveal|launch|partialReview|accept)"/);
+});

@@ -235,13 +235,13 @@ class Migration(unittest.TestCase):
         b = self.b
         b.target, b.sync_remote, b.synced = self.root/"local.app", True, "confirmed"
         first = self.task("日历","staged",base=self.old,sha="1"*40,passed=3)
-        second = self.task("笔记","packready",base=self.old,sha="2"*40,passed=3)
+        second = self.task("笔记","packready",base=self.old,sha="2"*40,passed=3,testedSHA="2"*40,reviewPin="2"*40)
         later = self.task("设置","staged",base=self.old,sha="3"*40,passed=3)
         b.main = "4"*40
         b.migrate_outdated()
         self.assertEqual([first["state"],second["state"],later["state"]], ["inbox","packready","staged"])
         for state in ("planning","verify","testing","packready","packaging","staged","installing","review","release","releasing"):
-            b.update(first,state,"第一项",base=b.main,sha="5"*40)
+            b.update(first,state,"第一项",base=b.main,sha="5"*40,reviewPin="5"*40)
             b.migrate_outdated()
             self.assertEqual(b.main_waits()[second["id"]],first["id"],state)
             self.assertEqual(second["generation"],1)
@@ -258,7 +258,7 @@ class Migration(unittest.TestCase):
         self.assertEqual(later["state"],"inbox")
         self.assertEqual(later["generation"],2)
 
-    def test_only_repeat_builds_wait_and_unpublished_child_does_not_package(self):
+    def test_independent_testing_continues_while_review_and_dependency_block_packaging(self):
         b = self.b
         b.target, b.sync_remote, b.synced = self.root/"local.app", True, "confirmed"
         parent = self.task("前置", "review",base=b.main,sha="a"*40)
@@ -268,8 +268,11 @@ class Migration(unittest.TestCase):
         fresh = self.task("首轮","verify",base=b.main,sha="c"*40)
         b.migrate_outdated()
         self.assertEqual(b.select(),(fresh,"testing"))
-        b.update(fresh,"packready","测试通过",passed=34)
-        self.assertEqual(b.select(),(fresh,"packaging"))
+        b.update(fresh,"packready","测试通过",passed=34,testedSHA=fresh["sha"])
+        self.assertIsNone(b.select())
+        offer=b.view()["reviewPrep"]
+        self.assertIn(parent["id"],offer["hold"])
+        self.assertEqual([[p["id"] for p in group] for group in offer["groups"]],[[fresh["id"]]])
         self.assertEqual(b.main_waits(),{child["id"]:parent["id"],stale["id"]:parent["id"]})
         b.update(parent,"paused","暂停")
         self.act(child,"detachDependency",parent=parent["id"])
@@ -286,3 +289,11 @@ class Migration(unittest.TestCase):
         self.act(urgent,"pause")
         b.migrate_outdated()
         self.assertEqual(old["state"],"inbox")
+
+    def test_explicit_nexus_prerequisite_across_modules_and_neutral_reference(self):
+        parent=self.task("原需求","coding",touches=[self.file])
+        child=self.task("基于 "+parent["id"]+" 增加一个新入口","planning",touches=["Sources/Other.swift"])
+        self.assertEqual(merge.predecessor(child,self.b.jobs)[0],parent["id"])
+        for hint in ("参考 ","不依赖 ","和 ","对比 "):
+            job=dict(child,request=hint+parent["id"])
+            self.assertEqual(merge.predecessor(job,self.b.jobs),("",[]))

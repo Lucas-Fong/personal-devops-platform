@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import tempfile
 
 import pipeline as p
@@ -58,16 +59,54 @@ def settings(kind, obj):
     check(type(secs) is int and (secs == 0 or 30 <= secs <= 86400), "同步间隔须为 30 至 86400 秒，或选择手动")
     check(type(limit) is int and 1 <= limit <= 4, "项目并行上限为 1 至 4")
     result = dict(interval=secs, parallel=limit)
+    if kind in ("dev", "nexus"):
+        for key in ("related", "joint"):
+            flag = obj.get(key, kind == "nexus")
+            check(type(flag) is bool, "请选择关联开发和联合验收方式")
+            result[key] = flag
     if kind == "dev":
         base, delivery = obj.get("base", "head"), obj.get("delivery", "manual")
-        check(base in ("head", "main") and delivery in ("manual", "branch", "main"), "请选择有效的分支和发布方式")
+        check(base in ("head", "main", "github") and delivery in ("manual", "branch", "main", "github"), "请选择有效的分支和发布方式")
         check(delivery != "main" or base == "main", "本地合并须以 main 为基线")
+        check(delivery != "github" or base in ("main","github"), "推送须以 main 为基线")
+        check(not result["related"] or delivery in ("main","github"), "关联开发需要将前置需求合入 main")
+        for key in ("tag","install"):
+            check(type(obj.get(key,False)) is bool, "自动安装和版本标签选项无效")
+            result[key] = obj.get(key,False)
+        check(not result["tag"] or delivery in ("main","github"), "只有合并 main 才能打版本标签")
+        for key in ("test","package"):
+            value = clean(obj.get(key,""),500)
+            if value:
+                command(value)
+            result[key] = value
+        artifact = clean(obj.get("artifact",""),240)
+        check(bool(artifact)==bool(result["package"]), "请同时指定打包命令和产物相对路径")
+        check(not artifact or (artifact.isprintable() and not artifact.startswith("build-home/") and artifact!="build-home" and
+              all(s and not s.startswith(".") for s in artifact.split("/"))),
+              "请填写打包命令和相对产物路径，例如 dist/MyApp.app")
+        check(not result["install"] or artifact, "自动安装需要指定打包产物")
+        result["artifact"] = artifact
         result.update(base=base, delivery=delivery)
     elif kind == "work":
         delivery = obj.get("delivery", "folder")
         check(delivery in ("folder", "manual"), "请选择有效的交付方式")
         result.update(delivery=delivery)
     return result
+
+
+def command(value):
+    """Only a locally saved argv. Never substitute task text or invoke a command shell."""
+    check(value.isprintable() and not re.search(r"[;&|<>$`]|(?i:token|password|secret|api[_-]?key)\s*=",value),
+          "每步请填写单条命令，不支持管道、变量、密钥或组合命令")
+    try:
+        args = shlex.split(value)
+    except ValueError as exc:
+        raise p.Invalid("请检查构建命令中的引号") from exc
+    check(args and re.fullmatch(r"[\w.+-]+(?:/[\w.+-]+)*",args[0]) and ".." not in Path(args[0]).parts
+          and Path(args[0]).name not in ("sh","bash","zsh","fish","csh","env","sudo","ssh","git","gh","ntn","open","osascript")
+          and not {"-c","--command","-e","--eval"} & set(args),
+          "请使用工具名称或项目内可执行脚本，例如 python3 -m unittest discover -s tests")
+    return args
 
 
 def preferences(kind, obj):
@@ -319,6 +358,12 @@ def create(board, data):
     mode = data.get("mode","existing")
     prefs = preferences(kind, data.get("prefs",{}))
     options = settings(kind, data.get("options",{}))
+    if "github" in (options.get("base"),options.get("delivery")):
+        check(board.linked and ((info["remote"] and info["remote"]!="other") or
+              (data.get("remote") in ("create","link") and data.get("github"))),
+              "请先选择 GitHub 仓库。演练模式不连接远端")
+        check(options["base"]!="github" or data.get("remote")!="create",
+              "新仓库还没有远端 main，请先选择本地 main")
     background = clean(data.get("background",""),6000)
     project = projects.profile(clean(data["name"],60),kind,"",background,format_prefs(prefs))
     if info["files"]:
@@ -449,8 +494,8 @@ def deliver(project, work, job, confirm):
           and not p.git(work,"status","--porcelain") and (root/".git").exists()
           and Path(p.git(root,"rev-parse","--show-toplevel")).resolve()==root,
           "本地仓库或需求提交发生变化，未交付")
-    branch = "codex/" + job["id"].lower()
-    check(job.get("branch")==branch and p.git(work,"symbolic-ref","--short","HEAD")==branch,
+    branch = "codex/review-"+job["batch"]["key"] if job.get("batch") else "codex/" + job["id"].lower()
+    check((job.get("batch") or job.get("branch")==branch) and p.git(work,"symbolic-ref","--short","HEAD")==branch,
           "需求分支已变化")
     if delivery == "main":
         check(p.git(root,"symbolic-ref","--short","HEAD")=="main" and not p.git(root,"status","--porcelain")

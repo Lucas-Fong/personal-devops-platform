@@ -221,19 +221,27 @@ def swift_env(root):
                 SWIFTPM_MODULECACHE_OVERRIDE=str(home / "cache"))
 
 
-def sandbox(root, args, **opts):
+def sandbox(root, args, *, isolated=False, **opts):
     """Swift package code and tests run offline in a fresh, disposable build tree."""
     profile = """(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
 (allow file-write* (subpath (param "TEMP")) (subpath (param "WORK")) (literal "/dev/null") (literal "/dev/tty"))
-(deny file-read-data (subpath (param "USER")))
+""" + ("" if isolated else '(deny file-read-data (subpath (param "USER")))') + """
 (allow file-read* (subpath (param "WORK")) (subpath "/Library") (subpath "/Applications")
  (subpath "/System") (subpath "/opt") (subpath "/usr") (subpath "/private") (literal "/dev/null"))
 """
+    temp = root if isolated else Path(subprocess.check_output(["getconf","DARWIN_USER_TEMP_DIR"],text=True).strip())
+    if isolated:
+        profile += """(deny file-read-data
+ (require-all (require-any (subpath "/private/tmp") (subpath "/private/var/folders") (subpath (param "USER")))
+              (require-not (subpath (param "WORK")))))
+"""
+        if (root/"build-home").exists() or (root/"build-home").is_symlink():
+            raise Invalid("源码占用了构建临时目录 build-home")
     cmd = ["/usr/bin/sandbox-exec", "-D", "WORK="+str(root.resolve()),
-           "-D", "TEMP="+str(Path(subprocess.check_output(["getconf","DARWIN_USER_TEMP_DIR"],text=True).strip()).resolve()),
+           "-D", "TEMP="+str(temp.resolve()),
            "-D", "USER="+str(Path.home()), "-p", profile]
     return run(cmd + args, root, env=swift_env(root), **opts)
 

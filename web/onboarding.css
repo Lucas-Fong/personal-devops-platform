@@ -131,3 +131,17 @@
   .setup-content .choice-label, .setup-content label.stack { margin-top:10px; }
   .kind-card { padding-block:9px; }
 }
+
+.project-flow { min-width:0; }
+.project-flow h3 { margin:14px 0 5px; font-size:14px; }
+.flow-options { display:flex; gap:6px 24px; flex-wrap:wrap; }
+.project-flow .flow-check { display:flex; align-items:center; gap:8px; color:var(--ink); font-size:13px; font-weight:550; cursor:pointer; margin:12px 0 0; }
+.flow-check input { width:16px; height:16px; flex:none; accent-color:var(--green); margin:0; }
+.build-options { border-block:1px solid var(--line); margin:16px 0; padding:13px 0; }
+.setup-extra .build-options summary { margin:0; }
+.build-options summary small { color:var(--green); }
+.build-options[open] { padding-bottom:16px; }
+.setup-content .build-options label.stack { margin:8px 0 0 24px; font-size:12px; color:var(--muted); }
+.setup-content .build-options input.field { font:13px var(--mono); margin-top:4px; }
+.project-flow .flow-scope { margin-top:12px; }
+@media(max-width:460px) { #advanced > summary small { display:none; } }

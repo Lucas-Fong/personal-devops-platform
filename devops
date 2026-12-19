@@ -46,7 +46,7 @@ def start():
     # LaunchAgents may lose access to iCloud placeholders. Serve a private local snapshot.
     runtime = DATA/"runtime"
     (runtime/"web").mkdir(parents=True, exist_ok=True)
-    for name in ("server.py","board.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
+    for name in ("server.py","board.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","workflow.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
                  "web/app.css","web/onboarding.css","web/onboarding.js","web/attachments.js","web/index.html","web/mark.svg"):
         pending = runtime/(name+".new")
         pending.write_bytes((PROJECT/name).read_bytes())

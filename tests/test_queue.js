@@ -198,3 +198,78 @@ test("待验收为零时展示测试与打包进展，搜索和其他项目仍�
   assert.deepEqual(render(rows,"review").ids,[]);
   assert.deepEqual(render(rows,"all").ids,["N-011","N-013","N-014"]);
 });
+
+test("功能验收只列一次可合批的需求，搜索单项也展示整批和各自测试数",()=>{
+  const pins=[{id:"N-101",rev:3,sha:"first"},{id:"N-102",rev:5,sha:"second"}];
+  const rows=pins.map((p,i)=>job(p.id,"packready",{...p,waitingReview:true,passed:610+i,title:i?"优化视图":"显示设置"}));
+  const other=job("N-103","testing");
+  state.reviewPrep={groups:[pins],hold:""};
+  state.main="base";
+  try {
+    for(const q of ["","优化视图"]){
+      const {html,ids}=render([...rows,other],"review",q,true);
+      assert.deepEqual(ids,["N-101","N-102"]);
+      assert.match(html,/显示设置[^]*610 项测试通过[^]*优化视图[^]*611 项测试通过/);
+      assert.equal(html.match(/data-do="prepareReview"/g).length,1);
+      assert.match(html,/N-103 还在开发或测试[^]*一起打包并安装/);
+      assert.doesNotMatch(html,/data-do="accept"|已安装|签名已核验/);
+    }
+    state.reviewPrep.hold="等待 N-100 本轮验收或发布结束";
+    const waiting=render(rows,"review").html;
+    assert.match(waiting,/等待 N-100/);
+    assert.doesNotMatch(waiting,/data-do="prepareReview"/);
+    assert.deepEqual(render(rows,"all").ids,["N-101","N-102"]);
+  } finally { delete state.reviewPrep; delete state.main; }
+});
+
+test("软件项目联合验收只计一个候选，完成后按需求分别计数",()=>{
+  const ids=["D-001","D-002"],batch={key:"shared",ids};
+  const list=state=>ids.map(id=>job(id,state,{batch,kind:"dev",workflow:{joint:true,test:"check"},passed:1}));
+  const review=render(list("review"),"review");
+  assert.equal(review.counts.review,1);
+  assert.match(review.html,/自动测试通过/);
+  assert.doesNotMatch(review.html,/核对安装版本/);
+  const done=render(list("done"),"done");
+  assert.equal(done.counts.done,2);
+  assert.equal(done.counts.all,0);
+  assert.deepEqual(done.ids,ids);
+});
+
+test("单项验收绑定所选需求，队列和验收都可操作并显示依赖",()=>{
+  const pins=[{id:"N-101",rev:3,sha:"first"},{id:"N-102",rev:5,sha:"second"}];
+  const rows=pins.map(p=>job(p.id,"packready",{...p,waitingReview:true,passed:620,base:"base"}));
+  const child=job("N-103","packready",{dependsOn:"N-101",mainWait:"N-101",waitingReview:true,passed:625});
+  state.reviewPrep={groups:[pins],hold:""};
+  state.main="base";
+  try {
+    const group=render(rows,"review").html;
+    for (const pin of pins) assert.ok(group.includes('aria-label="单独验收 '+pin.id+'"'));
+    const queue=render(rows,"all").html;
+    assert.equal((queue.match(/单独验收 · 打包并安装/g)||[]).length,2);
+    assert.doesNotMatch(queue,/一起打包并安装/);
+    state.reviewPrep.groups=[[pins[0]]];
+    const live=render([rows[0],child],"review");
+    assert.deepEqual(live.ids,["N-101"]);
+    assert.match(live.html,/N-103 依赖 N-101[^]*单独验收 · 打包并安装/);
+    state.reviewPrep.hold="正在核对 main";
+    assert.doesNotMatch(render([rows[0],child],"all").html,/data-do="prepare(Single|Review)"/);
+  } finally {delete state.reviewPrep;delete state.main;}
+});
+
+test("自动准备只展示当前可验收版本，明确提示下一项的前置关系",()=>{
+  state.main="base";
+  state.installed={sha:"parent",hash:"local"};
+  state.reviewPrep={automatic:true,groups:[],hold:"等待 N-014 本轮验收或发布结束"};
+  const parent=job("N-014","review",{base:"base",sha:"parent",passed:634,checksum:"local",testedSHA:"parent"});
+  const child=job("N-015","packready",{base:"parent",sha:"child",passed:640,dependsOn:parent.id,
+    dependencyBase:"parent",waitingReview:true,mainWait:parent.id});
+  try {
+    const {html,counts}=render([parent,child],"review");
+    assert.equal(counts.review,1);
+    assert.match(html,/634 项测试通过[^]*N-015 依赖 N-014[^]*合入 main 后自动准备验收/);
+    assert.doesNotMatch(html,/data-do="prepare(Single|Review)"/);
+    const waiting=render([parent,child],"all").html;
+    assert.match(waiting,/640 项测试通过 · 依赖 N-014，合入 main 后自动准备验收/);
+    assert.doesNotMatch(waiting,/等待打包/);
+  } finally {delete state.reviewPrep;delete state.main;delete state.installed;}
+});

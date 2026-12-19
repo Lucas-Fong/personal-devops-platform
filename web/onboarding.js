@@ -24,6 +24,7 @@ function deliveryCopy(mode) {
     folder:"验收后将文稿保存到项目目录下的「交付成果」。",
     manual:"验收后保留独立副本，后续手动交付。",
     branch:"验收后写入项目的本地需求分支，不推送。",
+    github:"本机验收确认后推送 GitHub main。",
     main:"验收后快进合并到本地 main，不推送。"
   })[mode] || "";
 }
@@ -43,14 +44,56 @@ function toggleRequest(value, sentence) {
 }
 
 function branchHelp(base) {
+  if (base==="github") return "从已连接的 GitHub main 获取最新提交。不会移动本地 main，远端不可用时暂停。";
   return base==="main" ? "适合多个需求并行。每个需求都从本地 main 的最新提交建独立分支。" :
     "适合接着当前工作做。每个需求从开工时的当前提交建分支，切换分支会影响后续需求。";
 }
 
-function deliveryHelp(mode) {
+function deliveryHelp(mode, base) {
+  if (mode==="github") return base==="github" ? "本机验收确认后推送到 GitHub main，保留本地 main。" :
+    "本机验收确认后先快进本地 main，再推送 GitHub main。若远端为空，会上传本地提交历史。";
   if (mode==="main") return "本地 main 须已检出、没有未提交的改动且基线未变。不自动推送 GitHub。";
   if (mode==="branch") return "把验收通过的提交写入本地需求分支，保留 main 不变。不自动推送 GitHub。";
   return "改动留在工作台副本中，后续由你决定何时合并或发布。";
+}
+
+function flowSummary(o) {
+  return [o.test?"测试":"",o.package?"打包":"",o.install?"安装":""].filter(Boolean).join(" · ") || "未开启";
+}
+function softwareOptions(o, nexus) {
+  const toggle=(k,label,on)=>`<label class="flow-check"><input type="checkbox" name="${k}" ${on?"checked":""}>${label}</label>`;
+  const command=(k,label,example)=>`<label class="stack">${label}<input class="field" name="${k}" maxlength="${k==="artifact"?240:500}" placeholder="${example}" value="${esc(o[k]||"")}" autocomplete="off"></label>`;
+  const merge=["main","github"].includes(o.delivery);
+  const related=o.related??nexus, joint=o.joint??nexus;
+  const fields=`<div class="flow-options">
+    ${toggle("related","关联开发",related)}${toggle("joint","联合验收",joint)}</div>
+    <p class="small">关联开发可接着前置需求的提交做，等它合入 main 后复测。联合验收可将独立需求合成一份验收版。</p>`;
+  if(nexus) return `<section class="project-flow">
+    <h3>分支与验收</h3><p class="small">GitHub main · 每条需求使用独立分支和工作树</p>${fields}
+    <h3>构建与发布</h3><p class="small">沿用 Nexus 构建流程。自动测试，在功能验收中按需打包、签名并安装。</p>
+    <p class="small">验收后自动复测并合并 GitHub main，递增版本号并创建标签。内测发布单独确认。</p></section>`;
+  return `<section class="project-flow">
+    ${setupSelect("base","新需求从哪里开始",o.base,
+      [["main","本地 main · 独立开发"],["head","当前提交 HEAD · 接着做"],["github","GitHub main · 跟随远端"]])}
+    <p class="small" data-base-help>${branchHelp(o.base)}</p>${fields}
+    ${related&&!merge?'<p class="notice amber">关联开发需要在下方选择合并至本地或 GitHub main。</p>':""}
+    <details class="build-options"><summary>自动构建<span class="spacer"></span><small>${flowSummary(o)}</small></summary>
+      <p class="small">使用本机已安装的工具，在离线临时副本中执行。只开启需要的步骤。</p>
+      ${toggle("testOn","自动测试",o.testOn??!!o.test)}
+      ${(o.testOn??!!o.test)?command("test","测试命令","例如 python3 -m unittest discover -s tests"):""}
+      ${toggle("packOn","自动打包",o.packOn??!!o.package)}
+      ${(o.packOn??!!o.package)?command("package","打包命令","例如 python3 scripts/build.py")+
+        command("artifact","产物相对路径","例如 dist/MyApp.app 或 dist")+
+        toggle("install","自动安装到独立目录",o.install)+
+        (o.install?'<p class="small">每版分别复制到 ~/Applications/DevOps 下的项目目录，保留旧版。演练时只写入临时目录。</p>':""):""}
+    </details>
+    ${setupSelect("delivery","验收与发布",o.delivery,[["manual","保留需求副本，手动发布"],
+        ["branch","写入本地需求分支"],["main","快进合并到本地 main"],["github","验收后推送 GitHub main"]])}
+    <p class="small" data-delivery-help>${deliveryHelp(o.delivery,o.base)}</p>
+    ${merge?toggle("tag","自动递增版本号并创建标签",o.tag):""}
+    ${merge&&o.tag?'<p class="small">按已有 vX.Y.Z 标签递增补丁号，首次为 v0.0.1。保留项目中的版本文件。</p>':""}
+    <p class="small flow-scope">仅对新需求生效。已有任务沿用接收时的配置。</p>
+  </section>`;
 }
 
 function setupAdvanced(kind, options, legacy = false, notion = {}) {
@@ -61,17 +104,10 @@ function setupAdvanced(kind, options, legacy = false, notion = {}) {
     `${setupSelect("setupInterval","Notion 同步频率",secs,intervals)}
     <label hidden class="stack" id="customInterval">间隔秒数（30 至 86400）<input type="number" class="field" name="customSeconds" min="30" max="86400" value="${secs || 60}"></label>
     <p class="small">Mac 唤醒且工作台在线时同步。</p>`;
-  const delivery = !legacy && kind==="dev" ?
-    setupSelect("base","新需求从哪里开始",options.base,
-      [["main","本地 main · 独立开发"],["head","当前提交 HEAD · 接着做"]]) +
-    `<p class="small" data-base-help>${branchHelp(options.base)}</p>` +
-    setupSelect("delivery","验收与发布",options.delivery,[["manual","保留需求副本，手动发布"],
-        ["branch","写入本地需求分支"],["main","快进合并到本地 main"]]) +
-    `<p class="small" data-delivery-help>${deliveryHelp(options.delivery)}</p>` :
-    !legacy ? setupSelect("delivery","验收后交付",options.delivery,[["folder","保存到项目目录 / 交付成果"],["manual","仅保留工作台副本"]]) :
-    kind==="nexus" ? '<p class="small">Nexus 按需求建立独立分支，验收后自动复测并合并 GitHub main。内测发布单独确认。</p>':"";
+  const delivery = kind==="nexus" || (!legacy && kind==="dev") ? softwareOptions(options,kind==="nexus") :
+    !legacy ? setupSelect("delivery","验收后交付",options.delivery,[["folder","保存到项目目录 / 交付成果"],["manual","仅保留工作台副本"]]) : "";
   return `<details class="setup-extra" id="advanced">
-    <summary>${icon("sliders")}高级配置<span class="spacer"></span><small>${kind==="dev"?"分支 · 发布":"交付"} · 并行 · Notion</small></summary>
+    <summary>${icon("sliders")}高级配置<span class="spacer"></span><small>${["dev","nexus"].includes(kind)?"分支 · 验收 · 构建 · 发布":"交付"} · 并行 · Notion</small></summary>
     ${delivery}
     ${setupSelect("setupLimit","项目并行上限",options.parallel,[1,2,3,4].map(n=>[n,n+" 个任务"]))}
     <div class="setup-notion">${notion.panel||""}${syncOptions}</div>
@@ -200,8 +236,9 @@ function startProjectWizard(project, openGitHub=false) {
       ${part("Git",info.head?"沿用 "+info.branch+" · "+info.head.slice(0,8):form.mode==="clone"?"随仓库导入":localGit()?"建立本地首个提交":"不初始化")}
       ${form.notion!=="skip"?part("Notion",notion)+part("同步与派发",intervalCopy(form.options.interval)+(form.auto?" · 自动执行":" · 仅接收")):""}
       ${part("GitHub",gh)}${part("并行上限",form.options.parallel+" 个任务")}
-      ${form.kind==="dev"?part("需求分支",form.options.base==="main"?"基于本地 main":"基于当前 HEAD"):""}
-      ${part("验收后",deliveryCopy(form.options.delivery))}</div>
+      ${form.kind==="dev"?part("需求分支",({head:"当前 HEAD",main:"本地 main",github:"GitHub main"})[form.options.base]+(form.options.related?" · 支持关联开发":" · 独立开发")):""}
+      ${form.kind==="dev"?part("验收方式",form.options.joint?"可联合验收":"单独验收")+part("自动构建",flowSummary(form.options)):""}
+      ${part("验收后",(form.options.delivery==="github"?deliveryHelp("github",form.options.base):deliveryCopy(form.options.delivery))+(form.options.tag?" 自动创建版本标签。":""))}</div>
       <details class="setup-extra"><summary>查看项目偏好</summary><p>${esc([form.background,form.brief].filter(Boolean).join("\n"))}</p></details>
       ${info.dirty && form.kind==="dev"?'<p class="notice amber">已有未提交改动，任务副本只使用已提交的内容。</p>':""}
       ${changes.length?"":review}
@@ -216,6 +253,7 @@ function startProjectWizard(project, openGitHub=false) {
   function show(keepScroll=false) {
     const top=d.querySelector(".setup-content")?.scrollTop || 0;
     const advanced=keepScroll && d.querySelector("#advanced")?.open;
+    const build=keepScroll && d.querySelector(".build-options")?.open;
     const refs=keepScroll && d.querySelector("[data-references]")?.open;
     let body = [basics,preferences,services,summary,resultPage,githubUI][step]();
     const label = editing ? step===5?"保存连接":"保存配置" : ["下一步","下一步","核对配置","确认创建","进入项目"][step];
@@ -228,6 +266,7 @@ function startProjectWizard(project, openGitHub=false) {
       <span class="spacer"></span>${control("next",label,"primary",step===3?"check":"")}</div></div>`;
     if (!d.open) d.showModal();
     if(advanced && d.querySelector("#advanced")) d.querySelector("#advanced").open=true;
+    if(build && d.querySelector(".build-options")) d.querySelector(".build-options").open=true;
     if(refs && d.querySelector("[data-references]")) d.querySelector("[data-references]").open=true;
     d.querySelectorAll("textarea").forEach(el=>{
       el.style.height=Math.min(195,Math.max(el.offsetHeight,el.scrollHeight+2))+"px";
@@ -241,9 +280,20 @@ function startProjectWizard(project, openGitHub=false) {
     el.textContent=text;
     el.classList.toggle("setup-error",error);
   }
+  function validateFlow() {
+    if(form.kind!=="dev") return;
+    const o=form.options;
+    const fail=msg=>{d.querySelectorAll("#advanced,.build-options").forEach(u=>u.open=true); throw Error(msg)};
+    if(o.related && !["main","github"].includes(o.delivery)) fail("关联开发需要先选择合并到 main 的方式");
+    if(o.testOn&&!o.test?.trim()) fail("请填写测试命令，或关闭自动测试");
+    if(o.packOn&&(!o.package?.trim()||!o.artifact?.trim())) fail("请填写打包命令与产物相对路径");
+    if([o.base,o.delivery].includes("github") && (state.demo||(!(info?.remote&&info.remote!=="other") && form.remote==="skip")))
+      fail(state.demo?"演练模式不连接 GitHub，请选择本地流程":"请先连接 GitHub 仓库");
+    if(o.base==="github" && form.remote==="create") fail("新仓库还没有远端 main，请先使用本地 main");
+  }
   function snapshot() {
     const payload = {project:projectId,useDocs:form.useDocs, name:form.name.trim(), mode:form.mode, directory:form.directory.trim(),
-      kind:form.kind, folder:form.folder.trim(), github:form.github.trim(), background:form.background.trim(),
+      kind:form.kind, remote:form.remote, folder:form.folder.trim(), github:form.github.trim(), background:form.background.trim(),
       prefs:{text:form.brief}, inherit:form.inherit, options:form.options};
     return payload;
   }
@@ -261,6 +311,7 @@ function startProjectWizard(project, openGitHub=false) {
     return result;
   }
   function validate() {
+    validateFlow();
     if (!form.name.trim() || !form.directory.trim()) throw Error("请填写项目名称并选择本地目录");
     if ((form.mode==="clone" || form.remote!=="skip") && !form.github.trim()) throw Error("请填写 GitHub 仓库名称");
     if (form.notion==="bind" && !form.page.trim()) {
@@ -347,6 +398,7 @@ function startProjectWizard(project, openGitHub=false) {
           step=1; show();
           return message("已核对 GitHub 连接");
         }
+        validateFlow();
         await request("project",snapshot(),"保存项目设置…");
         await sync(true); d.close(); toast("项目配置已保存");
       } else if (step===3) await create();
@@ -396,6 +448,7 @@ function startProjectWizard(project, openGitHub=false) {
       form.brief=original.brief;source=original.source;original=null;
       show();
     } else if(action==="saveTemplate") {
+      validateFlow();
       await request("saveProjectTemplate",{name:form.templateName,kind:form.kind,prefs:{text:form.brief},options:form.options},"正在保存模板…");
       await sync(true); message("已保存。下次新建同类项目时可选择该模板。");
     } else if(action==="open") {
@@ -430,12 +483,18 @@ function startProjectWizard(project, openGitHub=false) {
       d.querySelector("#customInterval").hidden=!custom;
       form.options.interval = val==="custom"?Number(d.querySelector('[name=customSeconds]').value):Number(val);
     } else if(k==="setupLimit") form.options.parallel=Number(val);
-    else if(k==="delivery" || k==="base") {
+    else if (["test","package","artifact"].includes(k)) {
       form.options[k]=val;
-      if (k==="delivery" && val==="main") d.querySelector('[name="base"]').value=form.options.base="main";
-      if (k==="base" && val==="head" && form.options.delivery==="main") d.querySelector('[name="delivery"]').value=form.options.delivery="manual";
-      d.querySelector("[data-base-help]").textContent=branchHelp(form.options.base);
-      d.querySelector("[data-delivery-help]").textContent=deliveryHelp(form.options.delivery);
+      d.querySelector(".build-options summary small").textContent=flowSummary(form.options);
+    } else if(["delivery","base","related","joint","tag","testOn","packOn","install"].includes(k)) {
+      const o=form.options;
+      o[k]=val;
+      if(k==="testOn"&&!val) o.test="";
+      if(k==="packOn"&&!val) {o.package="";o.install=false;o.artifact=""}
+      if(k==="delivery"&&(val==="main"||val==="github"&&o.base==="head")) o.base="main";
+      if(k==="base"&&(val==="head"&&["main","github"].includes(o.delivery)||val==="github"&&o.delivery==="main")) o.delivery="manual";
+      if(!["main","github"].includes(o.delivery)) o.tag=false;
+      show(true);
     } else if (Object.hasOwn(form,k)) {
       form[k]=val;
       if(k==="git") show(true);

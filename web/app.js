@@ -145,7 +145,7 @@ let state,
   lastDialog = "";
 const kinds = {nexus: "Nexus", dev: "软件开发", work: "AI 协作", manual: "手动跟进"};
 const policies = {
-  nexus: "需求并行开发，可合并的改动共用一个测试版。验收后自动复测并合并 main。",
+  nexus: "开发和测试可并行。准备验收时会重启本机 Nexus。你确认通过后才会复测并合并 main。",
   dev: "每条需求在独立副本开发并检查差异。请在本机测试并验收。",
   work: "Codex 按项目资料起草 Markdown 文稿，保留每轮交付稿供你验收。",
   manual: "手动更新进度、提交交付说明和验收，不调用 Codex。"
@@ -192,7 +192,8 @@ function renderProject() {
   $("base").hidden = k !== "nexus";
   $("localNote").textContent = state.demo && k === "nexus" ? "" : policies[k];
   if (p.rootId)
-    $("localNote").textContent = policies[k]+" "+deliveryCopy(p.options?.delivery);
+    $("localNote").textContent = k==="dev" ? (p.options?.related?"支持关联开发。":"每条需求独立开发。")+
+      (p.options?.joint?"可联合验收。":"单独验收。")+deliveryCopy(p.options?.delivery) : policies[k]+" "+deliveryCopy(p.options?.delivery);
   $("prompt").placeholder = k === "manual" ? "记录要跟进的事，可添加附件…" : k === "work" ? "写下任务目标和交付要求，可拖入参考资料…" : "想加什么功能，或修复什么问题？可拖入文件或粘贴截图。";
   const status = state.notion?.[p.id] || {};
   $("notion").hidden = !p.binding && !p.setup;
@@ -205,6 +206,11 @@ function renderProject() {
     work: [["nodes","AI 拆解"],["list","撰写文稿"],["folder","保存交付稿"]],
     manual: [["list","记录需求"],["flag","跟进进展"],["folder","提交说明"]]
   }[k];
+  if (k==="dev" && p.options) {
+    if (p.options.test) steps.push(["test","自动测试"]);
+    if (p.options.package) steps.push(["box","打包"]);
+    if (p.options.install) steps.push(["folder","安装"]);
+  }
   $("flow").innerHTML = [...steps,["check","人工验收"]].map(([i,l]) => "<span>" + icon(i,15) + l + "</span>").join(icon("right",15));
 }
 function distributionHTML(s, pending = "") {
@@ -303,7 +309,10 @@ const stopping = (j) => ({ paused: "正在暂停", shelved: "正在搁置", canc
 const phase = (s, k) =>
   k === "work" && s === "coding" ? "撰写中" : k === "work" && s === "ready" ? "等待撰写" : info[s][0];
 function taskPhase(j) {
+  if (j.kind==="dev" && j.dependsOn && j.state==="packready") return "等待合入";
+  if (j.kind==="dev" && !j.workflow?.test && has(j.state,"verify testing")) return j.state==="verify"?"等待核对":"核对中";
   if (j.batch && j.state === "review") return "联合验收";
+  if (j.waitingReview && !j.mainWait) return state.reviewPrep?.automatic ? "待自动安装" : "待准备验收";
   if (j.mainWait) return j.dependsOn === j.mainWait ? "等待合入" : "等待更新";
   if (j.dependsOn && j.state === "inbox") return "等待前置";
   if (j.dependsOn && j.state === "staged") return "等待合入";
@@ -427,7 +436,10 @@ async function post(action, extra = {}, job = null, batch = null) {
     return result;
   } catch (e) {
     await sync();
-    if (action === "purge" || action === "previewDelete") {
+    if (action === "partialAccept" && $("partial-error")) {
+      $("partial-error").textContent = e.message;
+      $("partial-error").hidden = false;
+    } else if (action === "purge" || action === "previewDelete") {
       const message = $("detailMessage");
       if (activeJob()?.id === job?.id && message) {
         $("confirm").replaceChildren();
@@ -490,8 +502,8 @@ function render() {
   for (let i = 0; i < Math.max(settings.limit, a.length); i++)
     lanes += lane("code", "Codex " + (i + 1), a[i]);
   lanes += state.distribution?.busy ? '<div class="rule small">内测发布 · ' + esc(state.distribution.message) + '</div>' :
-    buildLanes("test", "Nexus 测试", "testing", settings.testLimit) +
-    buildLanes("box", "Nexus 打包", "packaging", settings.packLimit) +
+    buildLanes("test", "项目测试", "testing", settings.testLimit) +
+    buildLanes("box", "项目打包", "packaging", settings.packLimit) +
     lane("git", "安装 / 发布", jobs.find(j => has(j.state, "installing rollingback releasing")));
   $("resources").innerHTML =
     '<div class="card"><div class="row"><h3>本机调度</h3><span class="spacer"></span>' +
@@ -638,8 +650,31 @@ function testStatus(j) {
   return (p.cached ? "已复用编译结果 · " : "") + (replay ? "全量复测" : "自动测试") +
     (p.current ? "已通过 " + count + " 项" : "运行中");
 }
+function devProgress(j) {
+  if (j.kind!=="dev" || !j.workflow || j.stopRequested) return "";
+  const o=j.workflow, s=j.state;
+  if(j.gathering) return "等并行需求一起验收，最多等 20 秒";
+  if(s==="packready" && j.dependsOn) return "等待 "+j.dependsOn+" 合入 main，随后更新并复测";
+  if(s==="verify") return o.test?"等待自动测试":"等待核对 Git 提交";
+  if(s==="testing") return j.batch&&!j.sha?"正在合并各需求的独立改动":o.test?"正在运行项目测试":"正在核对验收提交";
+  if(s==="packready" || s==="packaging") return s==="packready"?"等待打包":"正在独立副本中打包";
+  if(s==="staged" || s==="installing") return s==="staged"?"等待安装":"正在复制到项目独立安装目录";
+  if(s==="review") return j.error?"发布未完成，请查看原因": [
+    j.batch?j.batch.ids.length+" 项联合验收":"",o.test&&j.passed?"自动测试通过":"",j.artifact?"已打包":"",
+    j.installedPath?"已独立安装":"",j.number?"v"+j.number:"","等待你验收"].filter(Boolean).join(" · ");
+  if(s==="release" || s==="releasing") return (s==="release"?"等待推送":"正在复核并推送")+" · "+j.destination+" / main";
+  if(s==="done") return j.deliveryResult || "";
+  return "";
+}
 function reason(j) {
-  if (j.gathering && !j.mainWait) return "等并行任务完成后联合验收，最多等 20 秒";
+  const flow=devProgress(j);
+  if (flow) return flow;
+  if (j.waitingReview && !j.mainWait) {
+    const hold = state.reviewPrep?.hold;
+    return j.passed + " 项测试通过 · " + (hold || (state.reviewPrep?.automatic ? "即将自动打包安装" :
+      reviewGroup(j) ? "可以单独验收" : "正在核对测试记录"));
+  }
+  if (j.reviewPin && j.state === "packready" && state.warning) return "请先同步 main，再继续准备验收";
   if (j.kind === "nexus" && j.state === "review" && !state.demo && !reviewSource(j)) {
     if (j.stopRequested) return "正在停止当前环节";
     if (j.base !== state.main) return "main 已更新，需核对测试版本";
@@ -661,6 +696,8 @@ function reason(j) {
     if (!parent) return "前置需求已移除，可改为独立处理";
     if (has(parent.state, "paused shelved cancelled archived error waiting"))
       return j.dependsOn + " " + phase(parent.state, parent.kind) + "，暂缓后续合并";
+    if (j.state === "packready" && state.reviewPrep?.automatic)
+      return j.passed + " 项测试通过 · 依赖 " + j.dependsOn + "，合入 main 后自动准备验收";
     if (j.state === "packready") return j.passed + " 项测试已通过，等 " + j.dependsOn + " 合入后再打包";
     return j.state === "staged" ? "已通过构建，等待 " + j.dependsOn + " 合入 main 后核对" :
       "依赖 " + j.dependsOn + "，将沿用其提交继续开发";
@@ -738,7 +775,12 @@ const jobTabs = [
   ...queueGroups.slice().reverse(), ["all", "队列"],
   ["done", "已完成"], ["shelved", "已搁置"], ["cancelled", "已取消"],
 ];
+function reviewGroup(j) {
+  return j.waitingReview && !state.reviewPrep?.automatic &&
+    state.reviewPrep?.groups.find(group => group.some(pin => pin.id === j.id));
+}
 function jobGroup(j) {
+  if (reviewGroup(j)) return "review";
   if (j.state === "accepted" && j.error) return "attention";
   const group = info[j.state][1];
   return group;
@@ -784,12 +826,143 @@ function reviewCard(j) {
     (j.batch ? j.batch.ids.length + " 项需求" : esc(j.id)) + '</span>' + badge(j) +
     '<span class="small">' + esc(allProjects ? projectFor(j.project).name : j.area) +
     '</span><span class="spacer"></span><small>' + time(j.updated) + '</small></div>' +
-    '<h3>' + title + '</h3>' + evidenceLine(j) +
+    '<h3>' + title + '</h3>' + evidenceLine(j) + dependencyNotice(j.batch ? batchJobs(j) : [j]) +
     (photos ? '<div class="review-thumbs" aria-label="本机验收截图">' + photos + '</div>' : '') +
     '<div class="review-foot"><span class="small">' +
     (shots.length ? shots.length + " 张验收截图 · 点击放大" : "本轮暂无验收截图，可打开本机应用查看") +
     '</span><button type="button" class="btn primary" data-job="' + esc(j.id) + '" aria-label="查看并验收 ' +
     esc(j.batch?.ids.join("、") || j.id) + '">查看并验收' + icon("right",15) + '</button></div></article>';
+}
+function dependencyNotice(rows) {
+  const ids = new Set(rows.map(x => x.id));
+  const waiting = state.jobs.filter(x => x.kind === "nexus" && ids.has(x.dependsOn) && !ids.has(x.id) &&
+    !has(x.state, "published cancelled archived"));
+  return waiting.map(x => {
+    const source = rows.find(y => y.id === x.dependsOn);
+    const pinned = source.sha && (x.dependencyBase || x.base) === source.sha;
+    const next = state.reviewPrep?.automatic ? "合入 main 后自动准备验收。" : "合入 main 后再验收。";
+    return '<p class="review-dependency" role="note">' + esc(x.id + " 依赖 " + x.dependsOn + "，" +
+      (pinned ? "已基于该提交开发。" : "") + "等 " + x.dependsOn + " " + next) + '</p>';
+  }).join("");
+}
+function partialDecision(snapshot, returns) {
+  const {job, rows, main, number} = snapshot;
+  const keep = rows.filter(x => !(x.id in returns)), back = rows.filter(x => x.id in returns);
+  const ids = items => items.map(x => x.id).join("、");
+  const blocked = keep.find(x => x.dependsOn && state.jobs.find(j => j.id === x.dependsOn)?.state !== "published");
+  const overlap = keep.find(x => back.some(y => y.files?.some(f => x.files?.includes(f))));
+  const shared = overlap && back.find(y => y.files?.some(f => overlap.files.includes(f)));
+  const problem = blocked ? blocked.id + " 依赖 " + blocked.dependsOn + "，前置需求尚未合入，不能单独通过。" :
+    !back.length ? "请选择需要打回的需求。" : !keep.length ? "至少保留一项通过的需求。" :
+    back.some(x => !returns[x.id].trim()) ? "请填写每项打回原因。" : "";
+  const caution = shared ? overlap.id + " 和 " + shared.id + " 改了同一文件，请确认可以分开使用。若有冲突会停止合并。" : "";
+  return {keep, back, problem, caution, payload:{
+    main, members:rows.map(x => [x.id, x.rev, x.batchSource.sha]), returns,
+    confirm:"合并 main " + job.sha + " v" + number + " · 通过 " + ids(keep) + " · 打回 " + ids(back),
+  }};
+}
+function partialMarkup(snapshot) {
+  const {rows, number} = snapshot;
+  return '<div class="partial-head"><h2 id="partial-title">部分验收</h2><span class="small">' +
+    rows.length + ' 项需求</span></div><div class="partial-items">' +
+    rows.map((x,i) => '<div class="partial-item"><div class="partial-row"><span class="mono">' + esc(x.id) +
+      '</span><strong>' + esc(x.title) + '</strong><div class="partial-choice">' +
+      ['通过','打回'].map((label,k) => '<label><input type="radio" name="pick-' + i + '" value="' + k +
+        '" aria-label="' + esc(x.id + ' ' + label) + '"' + (k ? '' : ' checked') + '><span>' + label +
+        '</span></label>').join('') + '</div></div><textarea rows="2" maxlength="8000" hidden aria-label="' +
+      esc(x.id + ' 打回原因') + '" placeholder="写下需要修改的地方，仅反馈给这项需求"></textarea></div>').join("") +
+    '</div><div class="partial-foot">' + dependencyNotice(rows) +
+    '<p class="review-dependency" id="partial-hint" role="status" hidden></p>' +
+    '<p id="partial-error" role="alert" hidden></p><div id="partial-summary" aria-live="polite"></div>' +
+    '<p class="small">通过项一起复测，成功后合入 GitHub main 并创建 v' + esc(number) +
+    '。不重新打包，本机仍保留含打回项的测试版。</p><div class="actions">' +
+    '<button type="button" class="btn" id="partial-cancel">取消</button>' +
+    '<button type="button" class="btn primary" id="partial-submit" disabled>确认合并</button></div></div>';
+}
+function openPartial(job) {
+  const rows = batchJobs(job);
+  if (!reviewSource(job) || rows.length < 2 || !state.nextVersion || rows.some(x => !x.batchSource?.sha))
+    return toast("验收记录已变化，请刷新后核对");
+  if ($("feedback")?.value.trim()) return toast("有未提交的反馈，请先保留或清空");
+  // Keep the exact list shown on opening, even when a polling refresh replaces state.
+  const snapshot = {job, rows, main:state.main, number:state.nextVersion};
+  const panel = document.createElement("dialog");
+  panel.id = "partial";
+  panel.setAttribute("aria-labelledby", "partial-title");
+  panel.innerHTML = partialMarkup(snapshot);
+  document.body.append(panel);
+  const items = [...panel.querySelectorAll(".partial-item")];
+  const submit = $("partial-submit"), cancel = $("partial-cancel"), hint = $("partial-hint");
+  let pending = false;
+  function refresh() {
+    const returns = {};
+    items.forEach((item, i) => {
+      const field = item.querySelector("textarea");
+      field.hidden = item.querySelector(":checked").value === "0";
+      if (!field.hidden) returns[rows[i].id] = field.value.trim();
+    });
+    const choice = partialDecision(snapshot, returns);
+    const {keep, back, problem, caution} = choice;
+    hint.textContent = problem || caution;
+    hint.hidden = !hint.textContent;
+    $("partial-summary").innerHTML = '<strong>通过 ' + keep.length + ' 项</strong><span>打回 ' + back.length +
+      ' 项' + (back.length ? ' · ' + back.map(x=>esc(x.id)).join("、") : '') + '</span>';
+    submit.disabled = pending || !!problem;
+    submit.textContent = pending ? "正在核对提交…" : "通过 " + keep.length + " 项并合并 main";
+    return choice;
+  }
+  panel.addEventListener("input", refresh);
+  panel.addEventListener("cancel", e => { if (pending) e.preventDefault(); });
+  panel.addEventListener("close", () => panel.remove(), {once:true});
+  cancel.onclick = () => panel.close();
+  submit.onclick = async () => {
+    if (pending || sending) return;
+    const {payload, problem} = refresh();
+    if (problem) return;
+    pending = true;
+    $("partial-error").hidden = true;
+    for (const field of panel.querySelectorAll("input,textarea,button")) field.disabled = true;
+    submit.textContent = "正在核对提交…";
+    const result = await post("partialAccept", payload, job);
+    if (result) {
+      panel.close();
+      current = result.approved[0];
+      renderDetail(true);
+      $("detail").scrollTop = 0;
+      toast(result.approved.length + " 项已排队复测，" + result.rejected.length + " 项已打回");
+    } else {
+      pending = false;
+      for (const field of panel.querySelectorAll("input,textarea,button")) field.disabled = false;
+      refresh();
+    }
+  };
+  refresh();
+  panel.showModal();
+}
+function prepareCard(pins, detail=false) {
+  const rows = pins.map(pin => state.jobs.find(x => x.id === pin.id));
+  const hold = state.reviewPrep.hold;
+  const pending = state.jobs.filter(x => x.kind === "nexus" && has(x.state, "coding verify testing") && batchLead(x));
+  const multiple = rows.length > 1;
+  const hint = multiple ? "基于最新 main 联合测试，只打包一次。" :
+    rows[0].base === state.main ? "提交未变时沿用本轮测试结果。" : "先更新到最新 main，按变更复测。";
+  const button = '<button type="button" class="btn' + (multiple ? '' : ' primary') + '" data-do="prepareReview" data-pins="' +
+    esc(JSON.stringify({members:pins,main:state.main,single:!multiple})) + '">' + icon("box",16) +
+    (multiple ? "一起打包并安装" : "单独验收 · 打包并安装") + '</button>';
+  return '<section class="review-plan' + (detail ? ' inline' : ' card') + '">' +
+    (detail ? "" : '<div class="row"><h3>' + rows.length + ' 项需求已通过测试</h3><span class="spacer"></span>' +
+      '<span class="small">' + (hold ? '待准备验收' : '可单独验收') + '</span></div>') +
+    '<div class="plan-members">' + rows.map((x,i) => '<div class="plan-entry">' +
+      '<button type="button" class="plan-member" data-job="' + esc(x.id) + '">' +
+      '<span class="mono">' + esc(x.id) + '</span><span>' + esc(x.title) + '</span>' +
+      '<strong>' + icon("tick",14) + esc(x.passed) + ' 项测试通过</strong>' + icon("chevron",14) + '</button>' +
+      (multiple && !hold ? '<button type="button" class="btn primary" data-do="prepareSingle" aria-label="单独验收 ' +
+        esc(x.id) + '" data-pins="' + esc(JSON.stringify({members:[pins[i]],main:state.main,single:true})) +
+        '">单独验收</button>' : "") + '</div>').join("") +
+    '</div>' + dependencyNotice(rows) + (pending.length && !hold ? '<p class="small">' + pending.map(x=>esc(x.id)).join("、") +
+       ' 还在开发或测试，本次不包含。</p>' : "") +
+    '<div class="plan-actions"><span class="small">' +
+      esc(hold || hint + " 安装时会重启 Nexus。") + '</span>' + (hold ? "" : button) + '</div></section>';
 }
 function reviewUpcoming(groups) {
   const next = [...groups.active, ...groups.pending].filter(j => j.kind === "nexus" &&
@@ -824,9 +997,9 @@ function renderJobs() {
   for (const [key] of jobTabs) if (key !== "all") groups[key] = [];
   for (const j of state.jobs) {
     if (!allProjects && j.project !== selected) continue;
-    if (!batchLead(j) && j.state !== "published") continue;
+    if (!batchLead(j) && !has(j.state,"published done")) continue;
     if (q && ![j.id, j.title, projectFor(j.project).name, j.request, j.area, ...j.feedback,
-      ...(j.state === "published" ? [] : batchJobs(j).flatMap(x => [x.id, x.title, x.request, x.area, ...x.feedback,
+      ...(has(j.state,"published done") ? [] : batchJobs(j).flatMap(x => [x.id, x.title, x.request, x.area, ...x.feedback,
         ...(x.attachments || []).map(file => file.name)])),
       ...(j.attachments || []).map(file => file.name)].join(" ").toLowerCase().includes(q)) continue;
     groups[jobGroup(j)].push(j);
@@ -871,6 +1044,8 @@ function renderJobs() {
         list.length + '</b></button>').join("") + '</div>' : "");
   $("archives").classList.toggle("selected", tab === "archived");
   const visible = tab === "all" ? groups.all : (step ? steps.get(step) : groups[tab]).sort(orderJobs);
+  // A search can match one member. Always disclose every member before starting a build.
+  const plans = new Set();
   const cleared = tab === "all" && !empty && !q;
   const showDone = tab === "all" && groups.done.length > 0;
   if (tab === "review" && !q && !visible.length && (selected === "nexus" || allProjects)) {
@@ -887,11 +1062,19 @@ function renderJobs() {
     (visible.length
       ? visible
           .map(
-            (j) => tab === "review" && reviewSource(j) ? reviewCard(j) :
+            (j) => {
+              const group = reviewGroup(j);
+              if (group) {
+                if (tab !== "review") return prepareCard(group.filter(pin => pin.id === j.id));
+                if (plans.has(group)) return "";
+                plans.add(group);
+                return prepareCard(group);
+              }
+              return tab === "review" && reviewSource(j) ? reviewCard(j) :
               '<button class="job" data-job="' +
               j.id +
               '"><div class="row"><span class="mono">' +
-              (j.batch && j.state !== "published" ? j.batch.ids.length + " 项需求" : j.id) +
+              (j.batch && !has(j.state,"published done") ? j.batch.ids.length + " 项需求" : j.id) +
               "</span>" +
               badge(j) +
               (j.attachments?.length ? '<span class="attachment-count" title="附件">' + icon("clip",13) + j.attachments.length + '</span>' : "") +
@@ -899,17 +1082,18 @@ function renderJobs() {
                 ? '<span class="priority">' + icon("flag", 14) + "</span>"
                 : "") +
               '<span class="small wide">' +
-              esc(j.batch && j.state !== "published" ? "同一测试版" : j.area) +
+              esc(j.batch && !has(j.state,"published done") ? j.batch.partial ? "部分验收" : "同一测试版" : j.area) +
               '</span><span class="spacer"></span><span class="small">' +
               since(j) +
               "</span>" +
               icon("chevron", 15) +
               "</div>" + (allProjects ? '<div class="project-name">' + esc(projectFor(j.project).name) + '</div>' : "") + "<h3>" +
-              (j.batch && j.state !== "published" ? batchJobs(j).map(x => '<span class="batch-line"><small>' +
+              (j.batch && !has(j.state,"published done") ? batchJobs(j).map(x => '<span class="batch-line"><small>' +
                 esc(x.id) + '</small>' + esc(x.title) + '</span>').join("") : esc(j.title)) +
               "</h3><small" + (has(j.state, "release releasing testing") ? ' class="live-status"' : "") + ">" +
               esc(reason(j)) +
-              "</small></button>",
+              "</small></button>";
+            }
           )
           .join("")
       : '<div class="empty"><svg viewBox="0 0 70 56" width="70" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 33 18 12h34l10 21v13H8z" fill="var(--mint)"/><path d="M20 34V6h30v28" fill="var(--paper)"/><path d="M26 14h18m-18 6h13M8 32h17l4 6h12l4-6h17v15H8z" fill="var(--mint)"/></svg><h3>' +
@@ -937,7 +1121,11 @@ function prefs() {
     '<div class="row dialog-head"><h2 id="pref-title">调度设置</h2><span class="spacer"></span>' +
     closeBtn +
     '</div><div class="dialog-body"><h4>同时运行上限</h4><div class="parallel-limits">' + limits +
-    '</div><p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p>' +
+    '</div>' + (state.reviewPrep ? '<section><label class="stack">Nexus 验收方式<select id="autoReview">' +
+      '<option value="auto"' + (state.reviewPrep.automatic ? ' selected' : '') + '>自动 · 先做完的单独打包安装</option>' +
+      '<option value="manual"' + (!state.reviewPrep.automatic ? ' selected' : '') + '>手动 · 自选单项或联合验收</option>' +
+      '</select></label><p class="small">自动安装会重启 Nexus。一次只装一个待验收版本，有依赖的需求等前置项合入后再准备。合入 main 仍需你验收。</p></section>' : '') +
+    '<p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p>' +
     '<section><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p></section><section><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p><p class="small rule">每次调用使用本机 Codex 登录额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section><section class="small">main · ' +
     esc(state.main.slice(0, 8)) +
     "　可用空间 " +
@@ -1042,10 +1230,18 @@ function stageTrack(j) {
     : [[j.carry || j.plannedDependent ? "迁移" : "拆解", "inbox planning"],
        [j.conflicts?.length ? "合并" : j.kind === "work" ? "撰写" : "开发", "ready coding"]];
   if (nexus) {
-    steps.push(["测试", "verify testing"], ["打包", "packready packaging"]);
+    steps.push(["测试", "verify testing"], [j.waitingReview ? "待准备" : "打包", "packready packaging"]);
     if (!state.demo) steps.push(["安装", "staged installing"]);
   }
+  if(j.kind==="dev"&&j.workflow) {
+    const o=j.workflow;
+    if(o.test||o.package||o.joint||o.related||o.tag||o.delivery==="github"||o.base==="github")
+      steps.push([o.test?"测试":"核对","verify testing"]);
+    if(o.package||j.dependsOn) steps.push([j.dependsOn?"等待合入":"打包","packready packaging"]);
+    if(o.install) steps.push(["安装","staged installing"]);
+  }
   steps.push(["验收", "review done"]);
+  if(j.kind==="dev"&&j.workflow?.delivery==="github") steps.push(["推送","release releasing"]);
   if (nexus && !state.demo && has(stage, "review accepted release releasing published"))
     steps.push(["合并", "accepted release releasing published"]);
   const at = steps.findIndex(([, states]) => has(stage, states));
@@ -1060,6 +1256,8 @@ function stageTrack(j) {
 }
 
 function progressLine(j, installed) {
+  const flow=devProgress(j);
+  if (flow) return flow;
   const s = j.state;
   if (j.stopRequested) return reason(j);
   if (j.committing) return (s === "releasing" ? "正在核对并推送正式版本" : "正在替换本机应用") + "，此时不能中断。";
@@ -1246,12 +1444,27 @@ function reviewGallery(j) {
     '" src="' + esc(urls[0]) + '"></button></div>';
 }
 
+function projectPeers(j) {
+  if(!j.canJoin||j.state!=="review") return [];
+  return state.jobs.filter(x=>x!==j && x.id!==j.id && x.canJoin && x.state==="review" &&
+    x.project===j.project && x.base===j.base && x.destination===j.destination &&
+    JSON.stringify(x.workflow)===JSON.stringify(j.workflow));
+}
+function deliveryNotice(j) {
+  const o=j.workflow;
+  const message=o.delivery==="github" ? deliveryHelp("github",o.base)+" 目标为 "+j.destination+"。" : deliveryCopy(o.delivery);
+  return (j.batch?"本次包括 "+j.batch.ids.join("、")+"。":"")+message+(o.tag?"同时创建标签 v"+j.number+"。":"");
+}
+function deliveryConfirmation(j) {
+  const o=j.workflow;
+  return [o.delivery,j.sha||j.id,o.delivery==="github"?j.destination:"",o.tag?"v"+j.number:"",j.batch?.ids.join("、")].filter(Boolean).join(" ");
+}
 function renderDetail(force = false) {
   const j = activeJob();
   if (!j) return $("detail").close();
   const project = projectFor(j.project), nexus = j.kind === "nexus", manual = j.kind === "manual";
   const s = j.state, d = $("detail");
-  const group = batchJobs(j), grouped = !!j.batch && s !== "published";
+  const group = batchJobs(j), grouped = !!j.batch && !has(s,"published done");
   const canSplit = grouped && !j.accepted && !j.releaseSHA && has(s, "verify packready staged review paused error");
   const installed = state.installed?.sha === j.sha && !!j.sha && (!j.checksum || state.installed?.hash === j.checksum);
   const proof = reviewSource(j);
@@ -1260,11 +1473,12 @@ function renderDetail(force = false) {
     {id:j.dependsOn, state:"cancelled", removed:true});
   const stale = nexus && !dependency && j.base && state.main && j.base !== state.main && !verifying && !has(s, "published cancelled archived");
   const progress = progressLine(j, installed);
-  const prior = s === "staged" && state.jobs.find(x => x.kind === "nexus" && x.state === "review");
+  const prior = nexus && s === "staged" && state.jobs.find(x => x.kind === "nexus" && x.state === "review");
   const join = j.canBatch && prior?.canBatch && prior.sha === state.installed?.sha;
   const included = !grouped && nexus && j.autoRebases && s === "review" ? state.jobs.filter(x =>
     x.kind === "nexus" && x.state === "published" && x.releaseSHA === j.base && x.updated >= j.created) : [];
   const signature = [
+    projectPeers(j).map(x=>x.id+"@"+x.rev).join(","), j.waitingReview && JSON.stringify(state.reviewPrep),
     proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
     j.taskDir, j.link?.page, j.export, project.binding?.enabled, state.main, state.nextVersion, state.issue, state.installed?.sha,
     state.running.includes(j.id), state.settings.pause, progress, prior?.id, prior?.rev, join, dependency?.state,
@@ -1322,13 +1536,17 @@ function renderDetail(force = false) {
   } else if (dependency && has(s, "inbox packready staged") && has(dependency.state, "paused shelved cancelled archived")) {
     title = "前置需求已暂停或退出";
     body = "<p>可继续等待，或只将本需求的改动迁移到 main。</p>";
-    controls = btn("detachDependency", "改为独立处理", "primary", "refresh");
+    controls = btn(nexus?"detachDependency":"detachProject", "改为独立处理", "primary", "refresh");
+  } else if (reviewGroup(j)) {
+    title = "准备本机验收";
+    body = prepareCard(reviewGroup(j).filter(pin => pin.id === j.id), true);
   } else if (j.mainWait) {
     if (s === "staged" && stale) more += btn("rebase", "立即更新并核对", "", "refresh");
   } else if (stale && has(s, "review accepted staged")) {
     title = "需要你确认更新";
-    body = "<p>保留原版本，迁移后核对构建输入，按需复测和打包。更新后需要重新验收。</p>";
-    controls = btn("rebase", "更新并复测", "primary", "refresh");
+    body = j.batch?.partial ? "<p>main 已变化，旧的合并授权不能沿用。可保留通过项的原分支，返回待准备验收。</p>" :
+      "<p>保留原版本，迁移后核对构建输入，按需复测和打包。更新后需要重新验收。</p>";
+    controls = btn("rebase", j.batch?.partial ? "返回待准备验收" : "更新并复测", "primary", "refresh");
   } else if (prior && !dependency) {
     title = "需要你先处理上一条需求";
     body = "<p>" + esc(prior.id + " · " + prior.title) + "</p>";
@@ -1342,31 +1560,41 @@ function renderDetail(force = false) {
     title = "需要你验收";
     if (nexus) controls += btn("launch", state.demo ? "打开演练版" : "打开本机 Nexus", "", "play");
     if (j.document) body += fold("deliverable", "查看交付文稿", "<pre>" + esc(j.document) + "</pre>");
-    if (!nexus && j.taskDir) controls += btn("worktree", "交付目录", "", "folder");
+    if (!nexus && j.taskDir) controls += btn("worktree", grouped?"联合验收目录":"交付目录", "", "folder");
+    if (j.kind==="dev" && j.artifact) controls += btn("projectProduct", j.installedPath?"查看安装版":"查看产物","","box");
     if (nexus) {
       if (proof) {
         title = grouped ? "联合验收 · " + group.length + " 项需求" : "功能验收";
-        body += evidenceLine(proof);
+        body += evidenceLine(proof) + dependencyNotice(grouped ? group : [j]);
         body += proof.reviewShots?.length ? reviewGallery(proof) :
           '<p class="no-proof">本轮暂无验收截图，可打开本机 Nexus 查看。</p>';
       }
       if (included.length) body += '<p class="small">基于 ' + esc(included.map(x=>x.id).join("、")) +
         ' 合入后的版本。本次只提交 ' + esc(j.id) + '。</p>';
       if (!proof) body += fold("reviewChecks", "验收说明", list(j.checks));
+    } else if (grouped) {
+      title="联合验收 · "+group.length+" 项需求";
+      body+=group.map(x=>section(esc(x.id+" "+x.title),list(x.checks)||"<p>"+esc(x.summary)+"</p>")).join("");
     } else body += j.checks.length ? list(j.checks) : "<p>请检查交付内容，确认是否满足需求。</p>";
     if (nexus && !state.demo) {
       const number = j.releaseSHA ? j.number : state.nextVersion;
       if (number && !state.issue) {
         body += '<p class="small">验收后' + (state.settings.pause ? "待调度恢复，" : "") +
           '复测，通过后推送至 GitHub main 并创建标签 <b>v' + esc(number) + '</b>。</p>';
+        if (grouped && proof && group.length >= 2 && group.every(x => x.batchSource?.sha))
+          controls += btn("partialReview", "部分验收");
         controls += btn("accept", grouped ? "全部通过并合并 main" : "验收通过并合并 main", "primary", "check");
       } else {
         body += '<p>暂时无法确定正式版本号，请先同步 main。</p>';
         controls += btn("sync", "同步 main", "primary", "refresh");
       }
     } else {
-      if (j.workflow) body += '<p class="small">' + esc(deliveryCopy(j.workflow.delivery)) + '</p>';
-      controls += btn("accept", "验收通过", "primary", "check");
+      if(j.kind==="dev"&&j.error) body += failureNotice(j.error,j);
+      if (!nexus && j.workflow) body += '<p class="small">' + esc(deliveryNotice(j)) + '</p>';
+      const peers=projectPeers(j);
+      if(peers.length) more+=btn("joinProject","与 "+peers.map(x=>x.id).join("、")+" 联合验收","","box");
+      const label=grouped?"全部验收通过":"验收通过";
+      controls += btn("accept", j.workflow?.delivery==="github"?label+"并推送 main":label, "primary", "check");
     }
   } else if (s === "accepted") {
     if (!state.demo) {
@@ -1395,7 +1623,11 @@ function renderDetail(force = false) {
       controls += btn("resume", label, "primary", "play");
     }
   }
-  if (nexus && has(s, "review accepted published staged")) {
+  if (j.kind==="dev" && !grouped && !dependency && has(s,"review error") && has(j.workflow?.base,"main github")) {
+    if(j.sha) more+=btn("updateProjectBase","更新基线并复测","","refresh");
+    if(j.carry&&s==="error") more+=btn("redoProject","从 main 重新开发","","refresh");
+  }
+  if (nexus && !j.batch?.partial && has(s, "review accepted published staged")) {
     if (join) more += btn("joinReview", "与 " + prior.id + " 一起验收", "", "box");
     if (!canReview && (installed || state.demo))
       more += btn("launch", state.demo ? "打开演练版" : "打开本机 Nexus", "", "play");
@@ -1411,7 +1643,8 @@ function renderDetail(force = false) {
     more += btn("priority", j.priority ? "取消优先" : "优先处理", "", "flag");
   if (!grouped && nexus && j.base && has(s, "review accepted error paused ready verify packready waiting"))
     more += btn("refresh", "基于最新 main 重做", "", "refresh");
-  if (!grouped && has(s, "inbox ready verify packready staged paused waiting error review accepted todo doing done"))
+  if(j.batch && j.kind==="dev" && s==="done") more+=btn("archive","整批归档","flat","archive");
+  if (!j.batch && has(s, "inbox ready verify packready staged paused waiting error review accepted todo doing done"))
     more += btn("archive", "归档", "flat", "archive");
   if (!j.stopRequested && !j.committing && !has(s, "done published archived cancelled")) {
     if (!has(s, "paused shelved")) taskActions += btn("pause", grouped ? "暂停整批" : "暂停任务", "", "pause");
@@ -1435,7 +1668,8 @@ function renderDetail(force = false) {
     fold("threads", "Codex 对话", conversations(j)),
     fold("technical", nexus ? "项目、分支与版本" : "项目与交付",
       '<div class="small">' + esc(project.name) + " · " + esc(j.area || kinds[j.kind]) + " · 创建于 " + time(j.created) + '</div>' +
-      (!nexus ? actions((project.repo ? btn("folder","项目目录","","folder") : "") +
+      (!nexus ? (j.kind==="dev"&&j.base ? '<div class="mono">'+esc(j.branch)+" · "+esc(j.base.slice(0,8))+
+        (j.sha?" → "+esc(j.sha.slice(0,8)):"")+'</div>'+(j.installedPath?'<code>'+esc(j.installedPath)+'</code>':""):"") + actions((project.repo ? btn("folder","项目目录","","folder") : "") +
         (j.taskDir && !canReview ? btn("worktree","交付目录","","folder") : "")) +
         (j.stat ? "<pre>" + esc(j.stat) + "</pre>" : list(j.files)) :
       section("项目与分支", '<div class="mono">' +
@@ -1460,7 +1694,8 @@ function renderDetail(force = false) {
     : j.request.startsWith(j.title + "\n") ? j.request.slice(j.title.length).trimStart() : j.request;
   const noInput = !title && !j.stopRequested && !j.committing && !has(s, "done published archived cancelled");
   const summary = !grouped && j.summary && j.summary !== progress ? excerpt("summary", j.summary, "进展") : "";
-  const groupNav = grouped ? '<div class="batch-list" aria-label="同一测试版的需求">' +
+  const partial = j.batch?.partial;
+  const groupNav = grouped ? '<div class="batch-list" aria-label="本次验收的需求">' +
     group.map(x => '<button type="button" class="batch-line" data-job="' + esc(x.id) +
       '" aria-current="' + (x.id === j.id) + '"><span class="mono">' + esc(x.id) + '</span><span>' +
       esc(x.title) + '</span></button>').join("") + '</div>' : "";
@@ -1479,8 +1714,10 @@ function renderDetail(force = false) {
     '</span><span class="spacer"></span>' +
     (j.link?.page ? linkTo(j.link.page, "Notion") : j.export ? '<small>等待同步 Notion</small>' : "") +
     closeBtn + '</div><div class="dialog-body task-detail">' +
-    '<div class="request-block"><h2 id="task-title">' + (grouped ? "同一测试版 · " + group.length + " 项需求" : esc(j.title)) + '</h2>' +
-    groupNav + (proof ? "" : requestDetails) + '</div>' +
+    '<div class="request-block"><h2 id="task-title">' + (grouped ? (partial ? "部分验收 · 通过 " : "同一测试版 · ") + group.length + " 项需求" : esc(j.title)) + '</h2>' +
+    groupNav + (partial ? '<p class="small">已打回 ' + esc(partial.rejected.join("、")) +
+      (state.installed?.sha === partial.reviewed ? '。本机仍是包含打回项的测试版。' : '。') + '</p>' : '') +
+    (proof ? "" : requestDetails) + '</div>' +
     (proof ? '' : '<section class="progress-block"><div class="row"><h3>当前进度</h3><span class="spacer"></span><small>' +
     (active(s) || s === "release" ? since(j) : time(j.updated) + " 更新") + '</small></div>' +
     stageTrack(j) + '<p class="progress-line">' + esc(progress) + '</p>' +
@@ -1564,8 +1801,8 @@ function prepare(j) {
   const msg = j.sha.slice(0, 8);
   $("confirm").innerHTML =
     '<section class="notice amber"><h3>确认正式发布</h3><p>将修改正式版本号和构建号，复测后推送至 Lucas-Fong/Nexus 的 main，并创建版本标签。本次推送不再次重启应用。</p><label>正式版本号<input class="field" id="number" value="' +
-    esc(j.releaseSHA ? j.number : state.nextVersion) +
-    '"' + (j.releaseSHA ? " readonly" : "") + '></label><p>已验收提交 · ' +
+    esc(j.releaseSHA || j.batch?.partial ? j.number : state.nextVersion) +
+    '"' + (j.releaseSHA || j.batch?.partial ? " readonly" : "") + '></label><p>已验收提交 · ' +
     esc(msg) +
     '</p><div class="actions">' +
     btn("ship", "确认推送", "danger") +
@@ -1656,7 +1893,8 @@ document.addEventListener("click", async (e) => {
       break;
     case "saveProfile": {
       const result = await post("project", {project:selected, background:$("background").value.trim(),
-        config:$("config").value.trim(),options:{interval:Number($('prefs').querySelector('[name="setupInterval"]')?.value ?? currentProject().options?.interval ?? 60),parallel:Number($('prefs').querySelector('[name="setupLimit"]').value),delivery:"manual"}});
+        config:$("config").value.trim(),options:{interval:Number($('prefs').querySelector('[name="setupInterval"]')?.value ?? currentProject().options?.interval ?? 60),parallel:Number($('prefs').querySelector('[name="setupLimit"]').value),
+          related:$('prefs').querySelector('[name="related"]')?.checked,joint:$('prefs').querySelector('[name="joint"]')?.checked,delivery:"manual"}});
       if (result) {
         $("prefs").close();
         toast("项目配置已保存");
@@ -1721,7 +1959,8 @@ document.addEventListener("click", async (e) => {
       if ($("defaultPrefs") && $("defaultPrefs").value !== state.onboarding?.defaults &&
           !await post("globalPreference",{text:$("defaultPrefs").value})) break;
       if (await post("settings", { limit: Number($("limit").value),
-          testLimit: Number($("testLimit").value), packLimit: Number($("packLimit").value) })) {
+          testLimit: Number($("testLimit").value), packLimit: Number($("packLimit").value),
+          ...($("autoReview") ? {autoReview:$("autoReview").value === "auto"} : {}) })) {
         $("prefs").close();
         toast("调度设置已保存");
       }
@@ -1760,6 +1999,9 @@ document.addEventListener("click", async (e) => {
     case "prepare":
       prepare(j);
       break;
+    case "partialReview":
+      openPartial(j);
+      break;
     case "accept":
       if (j.kind === "nexus" && !state.demo) {
         const number = j.releaseSHA ? j.number : state.nextVersion;
@@ -1769,8 +2011,30 @@ document.addEventListener("click", async (e) => {
       }
       askFor(
         "approve",
-        j.kind !== "nexus" ? (j.workflow ? deliveryCopy(j.workflow.delivery) : "验收通过后会记录为已完成。") : "确认演练验收通过？演练环境不会推送 main。",
+        j.kind !== "nexus" ? (j.workflow ? deliveryNotice(j) : "验收通过后会记录为已完成。") : "确认演练验收通过？演练环境不会推送 main。",
       );
+      break;
+    case "prepareSingle":
+    case "prepareReview": {
+      const offer = JSON.parse(el.dataset.pins);
+      const head = state.jobs.find(x => x.id === offer.members[0].id);
+      if (!head || !head.waitingReview) return toast("验收列表已更新，请重新核对");
+      if (await post("prepareReview", offer, head)) toast("正在核对最新 main，准备本机验收");
+      break;
+    }
+    case "joinProject":
+    case "confirmProjectJoin": {
+      const peers=projectPeers(j);
+      if(!peers.length) return toast("可联合验收的需求已变化，请刷新");
+      if(op==="joinProject") askFor("confirmProjectJoin","合并 "+[j,...peers].map(x=>x.id).join("、")+" 的改动并重新验证。保留各自的分支。");
+      else if(await post("joinProject",{members:[j,...peers].map(x=>({id:x.id,rev:x.rev}))},j)) toast("已排队联合验证");
+      break;
+    }
+    case "updateProjectBase":
+    case "redoProject":
+    case "projectProduct":
+    case "detachProject":
+      await post(op,{parent:j.dependsOn},j);
       break;
     case "joinReview":
     case "confirmJoin": {
@@ -1785,10 +2049,10 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "splitReview":
-      askFor("confirmSplit", "将这批需求拆开，保留各自分支，分别复测和验收。当前联合版将无法继续提交。");
+      askFor("confirmSplit", "保留各自分支和仍有效的测试结果，改为单独验收。当前联合版将无法继续提交。");
       break;
     case "confirmSplit":
-      if (await post("splitReview", {}, j)) toast("已拆分，将逐条验证");
+      if (await post("splitReview", {}, j)) toast("已拆分，可分别准备验收");
       break;
     case "rollback":
       askFor(
@@ -1811,7 +2075,7 @@ document.addEventListener("click", async (e) => {
       if (await post(op, {parent:j.dependsOn}, j)) toast("已改为独立处理");
       break;
     case "rebase":
-      if (await post("rebase", {}, j)) toast("已安排更新并复测");
+      if (await post("rebase", {}, j)) toast(j.batch?.partial ? "已返回待准备验收" : "已安排更新并复测");
       break;
     case "refresh":
       askFor(
@@ -1908,7 +2172,7 @@ document.addEventListener("click", async (e) => {
     case "worktree":
     case "launch": {
       let action = { approve: "accept", renew: "refresh" }[op] || op;
-      const extra = action === "accept" && j.workflow ? {confirm:j.workflow.delivery + " " + (j.sha || j.id)} : {};
+      const extra = action === "accept" && j.kind!=="nexus" && j.workflow ? {confirm:deliveryConfirmation(j)} : {};
       if (await post(action, extra, j)) {
         if (has(action, "archive restore shelve")) $("detail").close();
         if (action === "shelve") toast(activeJob()?.stopRequested ? "正在搁置，收尾后移至「已搁置」" : "已移至「已搁置」，可随时恢复");
@@ -1918,7 +2182,7 @@ document.addEventListener("click", async (e) => {
           tab = "all";
           renderJobs();
         }
-        if (action === "accept") toast(j.kind === "nexus" ? "演练验收通过" : "已完成");
+        if (action === "accept") toast(j.kind === "nexus" ? "演练验收通过" : j.workflow?.delivery==="github"?"已排队复核并推送":"已完成");
         if (action === "launch") toast("已请求打开 Nexus");
       }
     }
