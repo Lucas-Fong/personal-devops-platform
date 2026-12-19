@@ -121,7 +121,7 @@ def previous(board, job):
     return dict(work=str(work), sha=sha, base=base)
 
 
-def transplant(work, base, old, stop, resolve):
+def transplant(work, base, old, stop, resolve, *, platform=False):
     """Use a synthetic tree, never merge the old branch history or alter the old checkout."""
     if p.head(work, "HEAD") != base or p.git(work, "status", "--porcelain"):
         raise p.Invalid("迁移目录已有改动，已保留现场，未覆盖文件")
@@ -141,10 +141,20 @@ def transplant(work, base, old, stop, resolve):
         raise p.Invalid("基线已包含原改动，未创建重复提交，请核对需求")
     if conflicts:
         # Only textual conflicts with all sides visible can enter unattended repair.
+        text_types = (".swift", ".md", ".txt", ".strings")
+        if platform:
+            text_types += (".py", ".js", ".css", ".html", ".json", ".ts")
         for name in conflicts:
-            if not resolve or not name.isprintable() or not name.endswith((".swift", ".md", ".txt", ".strings")):
+            if not resolve or not name.isprintable() or not (name.endswith(text_types) or (platform and name=="devops")):
+                return conflicts, False
+            entry = p.git(work,"--literal-pathspecs","ls-tree",tree,"--",name,env=env)
+            if not entry.startswith(("100644 blob ","100755 blob ")):
+                return conflicts, False
+            if int(p.git(work,"cat-file","-s",tree+":"+name,env=env))>3_000_000:
                 return conflicts, False
             data = p.git(work, "show", tree+":"+name, env=env)
+            if "\0" in data or "\ufffd" in data:
+                return conflicts,False
             if not all(re.search("^"+marker, data, re.M) for marker in ("<<<<<<< ", "=======$", ">>>>>>> ")):
                 return conflicts, False
     with tempfile.TemporaryDirectory(dir=work.parent) as td:

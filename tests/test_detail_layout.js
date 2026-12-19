@@ -558,3 +558,18 @@ test("默认模型可单独保留，切换后不会误用上一模型的连接�
     assert.equal(scope.modelStatus(state.providers[1],"pro",true),"正在测试…");
   } finally {delete state.providers; delete state.probes;}
 });
+
+test("本地合并排队、预检及冲突复测在任务卡可见",()=>{
+  const task={kind:"dev",state:"review",sha:"abc",mergeQueue:true,workflow:{delivery:"main",base:"main"}};
+  const review=render({...task,mainCheck:{stale:true,head:"1234567890",files:["web/app.js","<x>"]}});
+  assert.match(review,/交给 AI 解决冲突并复测/);
+  assert.match(review,/&lt;x&gt;/);
+  assert.match(review,/验收通过并排队合并/);
+  const queued=render({...task,state:"release",mergePosition:2});
+  assert.match(queued,/队列第 2 位/);
+  assert.doesNotMatch(queued,/undefined \/ main/);
+  const blocked=render({...task,state:"release",mainCheck:{problem:"本地 main 有改动"}});
+  assert.match(blocked,/本地 main 有改动/);
+  assert.doesNotMatch(blocked,/暂时无需你操作/);
+  assert.match(render({...task,needsRecheck:true}),/请重新验收合并结果/);
+});

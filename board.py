@@ -2,6 +2,7 @@
 import copy
 from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -25,6 +26,7 @@ import project_setup as setup
 import workflow
 import providers
 import history
+import merge_queue as lane
 
 AI = ("planning", "coding")
 LIMITS = {"limit": 2, "testLimit": 2, "packLimit": 2}
@@ -95,6 +97,8 @@ def repair_context(j, issue, error):
 class Board:
     def __init__(self, home=p.DATA, repo=p.REPO, sync_remote=False):
         self.home, self.repo = home, repo
+        self.platform_root = Path(os.getenv("NEXUS_DEVOPS_PLATFORM", str(p.PROJECT))).resolve()
+        self.main_checks = {}
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
         self.wake = threading.Event()
@@ -146,7 +150,14 @@ class Board:
             if j.get("betaBuilding"):
                 self.update(j, j["state"], "本地内测打包中断，未自动重试",
                             betaBuilding=False, betaError="打包中断，请先核对本地安装包目录")
-            if j["kind"]=="dev" and j["state"] in ("release","releasing"):
+            if (lane.platform(self,j) and j["state"]=="release" and not j.get("stopRequested")
+                    and j.get("localTicket") and j["localTicket"]==j.get("sha")==j.get("accepted")
+                    and j.get("approval")==workflow.confirmation(j)):
+                continue
+            if lane.platform(self,j) and j["state"]=="releasing":
+                self.update(j,"review","本地合并中断，保留候选，请核对后重试",accepted="",approval="",localTicket="",
+                            error="请先检查本地 main 的合并结果",stopRequested="")
+            elif j["kind"]=="dev" and j["state"] in ("release","releasing"):
                 self.update(j,"review","上次发布中断，请核对远端后重新验收",accepted="",approval="",stopRequested="",
                             error="上次发布中断，未自动重推")
             elif j.get("stopRequested"):
@@ -215,6 +226,8 @@ class Board:
                     "planning","coding","verify","testing","packready","packaging","staged",
                     "review","accepted","release","published","done"):
                 new["dispatchPending"] = False
+            if operation in ("feedback","switchModel","switchProvider","archive","cancel","shelve","pause"):
+                new.update(carryApproval="",localTicket="",mergeTested="")
             if new.get("sha") != job.get("sha") and ("beta" in job or "betaError" in job):
                 new.update(beta=None, betaError="")
             event = dict(at=new["updated"], state=state, msg=message[:1800], origin=origin)
@@ -335,6 +348,7 @@ class Board:
         with self.lock:
             free = shutil.disk_usage(self.home).free
             holds = self.main_waits()
+            positions = lane.positions(self)
             return copy.deepcopy(dict(settings={**self.cfg, "executePool": providers.global_pool(self.cfg)}, providers=catalog, probes=self.probe_results,
                                       testingAI=sorted(self.probes), chatSync=list(self.chat_sync),
                                       dispatching=list(self.dispatching), reviewPrep=batches.plan(self), distribution=self.distribution.state, main=self.main, version=self.revision, installed=self.local,
@@ -346,7 +360,10 @@ class Board:
                                       onboarding=dict(self.setup, builtins=setup.TEMPLATES, busy=self.setup_lock.locked()),
                                       projects=list(self.projects.values()), notion=self.notion.status if self.notion else {},
                                       template=self.notion.template.get("page") if self.notion else None,
-                                      jobs=[dict(j, committing=batches.leader(j) in self.committing, repairInfo=repair_info(j),
+                                      jobs=[dict(j, mergePosition=positions.get(batches.leader(j)),
+                                                 mergeQueue=lane.platform(self,j),
+                                                 mainCheck=self.main_checks.get(j["id"]),
+                                                 committing=batches.leader(j) in self.committing, repairInfo=repair_info(j),
                                                  dependsOn=integration.dependency_id(j, self.jobs, self.main),
                                                  mainWait=holds.get(batches.leader(j), ""),
                                                  waitingReview=batches.parked(self, j),
@@ -448,7 +465,7 @@ class Board:
         resume = j.get("resume", "waiting") if state in ("paused", "shelved", "error") else RETRY.get(state, state)
         # Restoring a requirement never repeats an authorization to publish or roll back.
         resume = {"release": "accepted", "rollback": "review"}.get(resume, resume)
-        changes = dict(stopRequested="", resume=resume)
+        changes = dict(stopRequested="", resume=resume,carryApproval="",localTicket="")
         if j["kind"]=="dev" and resume=="accepted":
             changes.update(resume="review",accepted="",approval="")
         message = "已" + STOP_LABEL[target]
@@ -632,6 +649,8 @@ class Board:
                         j["destination"] = project["github"]
                 elif kind=="nexus":
                     j["workflow"] = {k:project.get("options",{}).get(k,True) for k in ("related","joint")}
+                if lane.platform(self,j):
+                    j["autoIntegrate"] = True
                 start = "todo" if kind == "manual" else "inbox"
                 if remote and not project["binding"]["auto"] and kind != "manual":
                     start = "paused"
@@ -952,6 +971,10 @@ class Board:
             elif action == "accept" and not nexus:
                 require(origin == "local" and remote is None, "请在本机验收")
                 require(s == "review")
+                if lane.platform(self,j):
+                    require(not busy and j["id"] not in self.chat_sync, "请等待当前处理结束")
+                    lane.enqueue(self,j,data)
+                    return {}
                 if j["kind"]=="dev" and workflow.enabled(j.get("workflow",{})):
                     workflow.accept(self,j,data)
                     return {}
@@ -977,7 +1000,7 @@ class Board:
                     require(j.get("checksum") and self.local.get("sha")==j["sha"] and p.verify(self.target)==j["checksum"],
                             "本机应用已变化，无法验收旧版本。请先重新安装")
                     record(j, "release", f"已人工验收，等待复测并自动合并 main · v{number}" + batch_label,
-                           accepted=j["sha"], number=number, error="", batchAccepted=batch["key"] if batch else "")
+                           accepted=j["sha"], number=number, error="", mergeOrder=lane.next_order(self), batchAccepted=batch["key"] if batch else "")
                 else:
                     record(j, "accepted", "演练验收通过，尚未推送 main", accepted=j["sha"])
             elif action == "rollback":
@@ -1221,12 +1244,13 @@ class Board:
         order = {"rollback": -2, "release": -1, "staged": 0, "packready": 1, "verify": 2, "ready": 3, "inbox": 4}
         waiting = [x for x in self.jobs.values() if x["state"] in QUEUE and not x.get("dispatchPending")
                    and x["id"] == batches.leader(x) and x["id"] not in self.running
-                   and x["id"] not in holds and not batches.parked(self, x) and not workflow.gathering(self,x)]
+                   and x["id"] not in holds and not batches.parked(self, x) and not workflow.gathering(self,x)
+                   and not lane.blocked(self,x)]
         if any(x["state"] in ("verify","packready") for x in waiting):
             build_available = not beta and not self.build_hold(shutil.disk_usage(self.home).free)
         else:
             build_available = False
-        for j in sorted(waiting, key=lambda v: (v["state"] != "release", not v["priority"], order[v["state"]], v["created"], v["id"])):
+        for j in sorted(waiting, key=lambda v: (v["state"] != "release", v.get("mergeOrder",0) if v["state"]=="release" else 0, not v["priority"], order[v["state"]], v["created"], v["id"])):
             s = j["state"]
             if j["kind"]=="dev" and s in ("verify","packready","staged","release"):
                 if s=="verify" and build_available and testing<self.cfg["testLimit"]:
@@ -1296,7 +1320,7 @@ class Board:
                           and j["id"] not in self.chat_sync and not j.get("stopRequested")
                           and self.projects.get(j["project"], {}).get("kind") != "manual"
                           and not batches.parked(self, j) and not self.dependency(j)
-                          and not workflow.gathering(self, j)),
+                          and not workflow.gathering(self, j) and not lane.blocked(self,j)),
                          key=lambda j: (not j["priority"], j["created"], j["id"]))
         for j in pending:
             if slots <= 0:
@@ -1353,6 +1377,7 @@ class Board:
                 self.syncing, self.sync_requested = self.sync_requested, False
             if self.syncing:
                 self.refresh(fetch=True)
+            lane.scan(self)
             with self.lock:
                 self.syncing = False
                 if self.sync_requested:
@@ -1370,6 +1395,8 @@ class Board:
                     stop = self.running[j["id"]] = threading.Event()
                     dev_message = {"testing":"正在核对需求提交和测试配置","packaging":"正在打包项目产物",
                                    "installing":"正在安装到项目独立目录","releasing":"正在复核验收提交和 GitHub 目标"}
+                    if lane.platform(self,j):
+                        dev_message["releasing"]="正在复测工作台并核对本地 main"
                     name = providers.for_job(j).NAME
                     self.update(j, stage, dev_message[stage] if j["kind"]=="dev" and stage in dev_message else
                                        {"planning":"正在迁移已有改动" if j.get("carry") else name+" 正在拆解需求",
@@ -1419,7 +1446,25 @@ class Board:
         try:
             if stop.is_set():
                 raise p.Stopped()
-            if j["kind"] != "nexus":
+            if stage=="planning" and lane.platform(self,j) and not j.get("base"):
+                _,issue=lane.inspect(setup.bound_folder(self.projects[j["project"]]))
+                if issue:
+                    with self.lock:
+                        self.main_checks[j["id"]]=dict(problem=issue)
+                        self.update(j,"inbox","等待本地 main 恢复 · "+issue)
+                    return
+            if stage=="releasing" and lane.platform(self,j):
+                lane.publish(self,j,stop)
+            elif (stage=="releasing" and j["kind"]=="nexus" and j.get("base")!=self.main
+                  and self.sync_remote and self.synced and self.main and not self.problem and not self.warning
+                  and not j.get("batch") and not j.get("releaseSHA") and not j.get("dependsOn")):
+                # Original authorization covers only the reviewed build. Never push a new SHA with it.
+                self.check_work(j)
+                self.protect_commit(j)
+                with self.lock:
+                    self.migration(j,dict(work=str(self.work(j)),sha=j["sha"],base=j["base"]),self.update)
+                    self.update(j,"inbox","main 已更新，迁移复测后需要重新验收",needsRecheck=True)
+            elif j["kind"] != "nexus":
                 profiles.run(self, j, stage, stop)
             elif stage == "planning":
                 self.plan(j, stop)
@@ -1443,7 +1488,10 @@ class Board:
                 self.verification_failed(j, error[:3600], conflict=isinstance(exc, batches.Conflict))
                 return
             error = error[-1600:]
-            if j["kind"]=="dev" and stage=="releasing":
+            if stage=="releasing" and lane.platform(self,j):
+                self.update(j,"review","本地合并已停止，保留原需求 · "+error[:180],error=error,
+                            approval="",localTicket="",accepted="",mergeTested="",needsRecheck=True)
+            elif j["kind"]=="dev" and stage=="releasing":
                 self.update(j,"review","推送未核实，请核对后重新验收",error=error,accepted="",approval="")
             elif j["kind"]=="dev" and stage in ("testing","packaging","installing"):
                 with self.lock:
@@ -1493,7 +1541,7 @@ class Board:
                                 question="无法自动合并以下文件，请确认保留方式。\n" + "\n".join(conflicts))
                     return
                 self.update(j, "ready", f"三方合并后剩余 {len(conflicts)} 个冲突文件，已安排 {providers.for_job(j).NAME} 处理",
-                            conflicts=conflicts)
+                            conflicts=conflicts,needsRecheck=True)
                 return
             self.check_work(j)
             self.save_candidate(j, {}, migrated=True)

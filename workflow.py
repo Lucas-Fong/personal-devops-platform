@@ -122,15 +122,19 @@ def schedule(b):
             batches.start(b,rows)
 
 
-def migrate(b,j,operation=None,redo=False):
+def migrate(b,j,operation=None,redo=False,*,target="",approved=False):
     check(not j.get("batch") and j.get("workflow",{}).get("base") in ("main","github"),
           "请先拆分并选择 main 基线")
     carry = None
     if j.get("sha") and not redo:
         carry = dict(base=j["base"],sha=j["sha"],work=str(b.work(j)))
+    if carry and j["state"]!="error":
+        source(b,j)
     b.update(j,"inbox","保留旧副本，基于最新 main "+("迁移并复测" if carry else "重新开发"),
              operation=operation,origin="local" if operation else "auto",generation=j["generation"]+1,
              carry=carry,base="",sha="",branch="",dependsOn="",dependencyBase="",plannedDependent=False,
+             autoTarget=target,carryApproval=j["sha"] if approved else "",approval="",localTicket="",
+             conflicts=[],needsRecheck=True,mergeTested="",
              question="",installedPath="",separateReview=True,**batches.cleared())
 
 
@@ -151,7 +155,13 @@ def plan(b,j,stop):
     if j.get("carry"):
         old = j["carry"]
         if old["base"]!=base:
-            conflicts, applied = integration.transplant(work,base,old,stop,False)
+            import merge_queue as lane
+            local = lane.platform(b,j)
+            conflicts, applied = integration.transplant(work,base,old,stop,local,platform=local)
+            if local and conflicts and applied:
+                b.update(j,"ready","已准备三方合并，交原执行 AI 处理冲突 · "+"、".join(conflicts),
+                         conflicts=conflicts,carryApproval="",needsRecheck=True)
+                return True
             check(applied and not conflicts,"迁移冲突，已保留原副本。请核对或从 main 重做 · "+"、".join(conflicts))
             sha,files,stat = p.record_changes(work,base,base,j["id"]+" "+j["title"],generic=True)
         else:
@@ -159,7 +169,11 @@ def plan(b,j,stop):
             p.git(work,"fetch","--no-tags","--no-write-fetch-head",old["work"],old["sha"])
             p.git(work,"merge","--ff-only",old["sha"])
             sha, files, stat = old["sha"],j["files"],j["stat"]
-        b.update(j,"verify","已迁移，等待核对新版本",sha=sha,files=files,stat=stat,carry=None)
+        import merge_queue as lane
+        carry_ok = (lane.platform(b,j) and j.get("carryApproval")==old["sha"] and not j.get("stopRequested")
+                    and not j["workflow"].get("tag") and lane.patch_matches(work,base,sha,old))
+        b.update(j,"verify","已迁移，等待核对新版本",sha=sha,files=files,stat=stat,carry=None,
+                 carryApproval=sha if carry_ok else "",needsRecheck=not carry_ok)
         return True
     if j.get("plannedDependent"):
         b.update(j,"ready","已准备关联需求基线",plannedDependent=False)
@@ -266,6 +280,15 @@ def review(b,j,stop):
     root = setup.bound_folder(b.projects[j["project"]])
     remote = refs(root,destination(b,j),stop) if opts["delivery"]=="github" else {}
     number = version(root,remote) if opts.get("tag") else ""
+    import merge_queue as lane
+    if lane.platform(b,j):
+        lane.regression(b.build_work(j), j["sha"], stop)
+        with b.lock:
+            if j.get("carryApproval")==j["sha"] and not j.get("stopRequested"):
+                b.update(j,"release","原补丁未变且复测通过，返回本地合并队列",
+                         mergeTested=j["sha"],localTicket=j["sha"],accepted=j["sha"],
+                         approval=confirmation(j),carryApproval="",error="")
+                return
     b.update(j,"review","已完成所选步骤，等待本机验收"+(" · v"+number if number else ""),
              number=number,error="",accepted="")
 
@@ -337,8 +360,9 @@ def accept(b,j,data):
     root = setup.bound_folder(project)
     if opts["delivery"]=="github":
         destination(b,j)
+        import merge_queue as lane
         b.update(j,"release","已确认验收和推送目标，等待发布复核",operation="accept",origin="local",
-                 accepted=j["sha"],approval=confirmation(j),error="")
+                 accepted=j["sha"],approval=confirmation(j),error="",mergeOrder=lane.next_order(b))
         return
     if opts.get("tag"):
         check(version(root)==j["number"],"版本已更新，请重新验证")

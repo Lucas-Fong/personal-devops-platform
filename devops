@@ -50,7 +50,7 @@ def start():
             folder.mkdir(parents=True, exist_ok=True)
     adapters = ["providers/__init__.py","providers/common.py",
                 *["providers/"+adapter.__name__.split(".")[-1]+".py" for adapter in providers.REGISTRY.values()]]
-    for name in (*adapters,"server.py","board.py","history.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","workflow.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
+    for name in (*adapters,"server.py","board.py","merge_queue.py","history.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","workflow.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
                  "web/app.css","web/onboarding.css","web/onboarding.js","web/attachments.js","web/index.html","web/mark.svg"):
         pending = runtime/(name+".new")
         pending.write_bytes((PROJECT/name).read_bytes())
@@ -58,7 +58,7 @@ def start():
     label = DATA/(LABEL+".plist")
     config = {"Label":LABEL,"ProgramArguments":["/opt/homebrew/bin/python3","-B",str(runtime/"server.py")],
               "RunAtLoad":True,"KeepAlive":{"SuccessfulExit":False},"ThrottleInterval":10,
-              "EnvironmentVariables":{"PATH":PATH,"LANG":"en_US.UTF-8","NEXUS_DEVOPS_REPO":str(REPO)},
+              "EnvironmentVariables":{"PATH":PATH,"LANG":"en_US.UTF-8","NEXUS_DEVOPS_REPO":str(REPO),"NEXUS_DEVOPS_PLATFORM":str(PROJECT.resolve())},
               "StandardOutPath":str(DATA/"service.log"),"StandardErrorPath":str(DATA/"error.log")}
     label.write_bytes(plistlib.dumps(config))
     for i in range(80):

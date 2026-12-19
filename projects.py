@@ -3,6 +3,7 @@ from pathlib import Path
 import uuid
 
 import pipeline as p
+import integration
 
 PLAN = p.schema(title=p.TEXT, area=p.TEXT, steps=p.LIST, checks=p.LIST, question=p.TEXT)
 DRAFT = p.schema(summary=p.TEXT, notes=p.LIST, question=p.TEXT, document=p.TEXT)
@@ -86,18 +87,28 @@ def run(board, j, stage, stop):
         raise p.Invalid("缺少项目工作目录")
     if j.get("dependsOn"):
         data["前置需求"] = j["dependsOn"]
+    if dev and j.get("conflicts"):
+        data["冲突文件"]=j["conflicts"]
+        data["本轮合并要求"]=("在当前副本解决三方冲突。依次为最新 main、共同祖先、原需求。"
+                             "保留两侧功能与测试，仅编辑列出的冲突文件，移除标记。禁止整文件选边、提交或操作其他仓库。"
+                             "功能互斥时提出明确问题，不能自行取舍。")
     result = board.ask(j, data, instructions=RULES + (CODE if dev else WRITE), thread_rules=policy,
                        output=p.RESULT if dev else DRAFT, read_only=not dev, stop=stop)
     if result["question"]:
         board.update(j, "waiting", "需要补充信息", question=result["question"])
         return
     if dev:
+        if j.get("conflicts"):
+            integration.check_resolution(work,j["conflicts"])
+            changed = p.git(work,"diff","--name-only","-z").rstrip("\0").split("\0")
+            if set(changed)-set(j["conflicts"]) or p.git(work,"ls-files","--others","--exclude-standard"):
+                raise p.Invalid("冲突处理改动了其他文件，已保留现场，请核对")
         sha, files, stat = p.record_changes(work, j["base"], j["sha"] or j["base"],
                                              j["id"] + " " + j["title"], generic=True)
         result.update(sha=sha, files=files, stat=stat)
-        if advanced:
+        if advanced or j.get("conflicts"):
             board.update(j,"verify","改动已提交到独立分支 · "+sha[:8], rounds=j["rounds"]+1,
-                         error="",testedSHA="",artifact="",installedPath="",number="",**result)
+                         error="",testedSHA="",artifact="",installedPath="",number="",carry=None,conflicts=[],carryApproval="",**result)
             return
         message = "已检查 Git 差异，等待人工测试和验收。未合并或推送"
     else:

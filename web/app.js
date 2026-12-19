@@ -535,6 +535,12 @@ const stopping = (j) => ({ paused: "正在暂停", shelved: "正在搁置", canc
 const phase = (s, k) =>
   k === "work" && s === "coding" ? "撰写中" : k === "work" && s === "ready" ? "等待撰写" : info[s][0];
 function taskPhase(j) {
+  if (j.mergeQueue && j.mainCheck?.problem && has(j.state,"release inbox")) return "等待 main";
+  if (j.mergePosition && j.state==="release") return "等待合并";
+  if (j.mergeQueue && j.state==="releasing") return "合并复测中";
+  if (j.needsRecheck && j.state==="review") return "待复核";
+  if (j.mergeQueue && j.state==="done" && j.deliveredSHA) return "已合并";
+  if (j.conflicts?.length && j.state==="coding") return "解决冲突中";
   if (j.dispatchPending && has(j.state,"inbox ready"))
     return (state.dispatching||[]).includes(j.id) ? "分派中" : "待分派";
   if (j.kind==="dev" && j.dependsOn && j.state==="packready") return "等待合入";
@@ -887,6 +893,19 @@ function testStatus(j) {
 function devProgress(j) {
   if (j.kind!=="dev" || !j.workflow || j.stopRequested) return "";
   const o=j.workflow, s=j.state;
+  if(j.mergeQueue) {
+    const check=j.mainCheck;
+    if(check?.problem && has(s,"inbox review release")) return (s==="release"?"已验收，":"")+check.problem;
+    if(s==="release") return "已验收，等待合并本地 main"+(j.mergePosition?" · 队列第 "+j.mergePosition+" 位":"")+
+      (state.settings.pause?" · 调度已暂停":"");
+    if(s==="releasing") return j.committing?"正在合并本地 main":"正在复测工作台并核对本地 main";
+    if(s==="review" && j.error) return "合并暂停 · "+j.error.slice(0,150);
+    if(s==="review" && check?.stale) return "本地 main 已更新 · "+(check.files?.length?
+       check.files.length+" 个文件有冲突":"可更新基线并复测");
+    if(s==="review" && j.needsRecheck) return "新提交已复测，需重新验收";
+    if(has(s,"verify testing") && j.carryApproval) return "原补丁未变，复测通过后继续排队合并";
+    if(j.conflicts?.length && has(s,"ready coding")) return aiName(j.provider)+" 将处理 "+j.conflicts.length+" 个文件的冲突，完成后重新验收";
+  }
   if(j.gathering) return "等并行需求一起验收，最多等 20 秒";
   if(s==="packready" && j.dependsOn) return "等待 "+j.dependsOn+" 合入 main，随后更新并复测";
   if(s==="verify") return o.test?"等待自动测试":"等待核对 Git 提交";
@@ -995,7 +1014,7 @@ function reason(j) {
     const busy = state.jobs.find(x => has(x.state, "releasing installing rollingback"));
     if (busy) return "等待 " + busy.id + " " + ({releasing:"发布", installing:"安装", rollingback:"回退"})[busy.state] + "完成";
     if (state.syncing) return "正在核对 GitHub main，随后复测";
-    return "已验收，等待复测并合并 main · v" + j.number;
+    return "已验收，等待复测并合并 main · v" + j.number+(j.mergePosition?" · 队列第 "+j.mergePosition+" 位":"");
   }
   if (j.state === "accepted" && j.releaseSHA && j.releaseSHA === state.main)
     return "main 已指向发布提交，请复核版本标签";
@@ -1882,6 +1901,7 @@ function projectPeers(j) {
     JSON.stringify(x.workflow)===JSON.stringify(j.workflow));
 }
 function deliveryNotice(j) {
+  if (j.mergeQueue) return "验收后按顺序复测并合并本地 main，不推送。基线变化时自动迁移，补丁改变或 AI 处理冲突后需重新验收。";
   const o=j.workflow;
   const message=o.delivery==="github" ? deliveryHelp("github",o.base)+" 目标为 "+j.destination+"。" : deliveryCopy(o.delivery);
   return (j.batch?"本次包括 "+j.batch.ids.join("、")+"。":"")+message+(o.tag?"同时创建标签 v"+j.number+"。":"");
@@ -1910,7 +1930,7 @@ function renderDetail(force = false) {
     x.kind === "nexus" && x.state === "published" && x.releaseSHA === j.base && x.updated >= j.created) : [];
   const signature = [
     projectPeers(j).map(x=>x.id+"@"+x.rev).join(","), j.waitingReview && JSON.stringify(state.reviewPrep),
-    proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
+    j.mergePosition, JSON.stringify(j.mainCheck), proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
     j.taskDir, j.link?.page, j.export, project.binding?.enabled, state.main, state.nextVersion, state.issue, state.installed?.sha,
     state.running.includes(j.id), state.chatSync?.includes(j.id), state.settings.pause, progress, prior?.id, prior?.rev, join, dependency?.state,
   ].join(":");
@@ -2021,11 +2041,20 @@ function renderDetail(force = false) {
       }
     } else {
       if(j.kind==="dev"&&j.error) body += failureNotice(j.error,j);
+      if (j.mergeQueue && j.needsRecheck) title="请重新验收合并结果";
+      if (j.mergeQueue && j.mainCheck?.stale) {
+        const files=j.mainCheck.files || [];
+        body+=section("本地 main 已更新", "<p>"+esc(j.base.slice(0,8))+" → "+esc(j.mainCheck.head.slice(0,8))+
+          " · "+(files.length?"以下文件有冲突，原副本会保留。":"可以迁移到新基线。")+"</p>"+list(files.slice(0,12)));
+        if(!j.mainCheck.problem && !j.batch)
+          controls+=btn("updateProjectBase",files.length?"交给 AI 解决冲突并复测":"更新基线并复测","primary","refresh");
+      }
       if (!nexus && j.workflow) body += '<p class="small">' + esc(deliveryNotice(j)) + '</p>';
       const peers=projectPeers(j);
       if(peers.length) more+=btn("joinProject","与 "+peers.map(x=>x.id).join("、")+" 联合验收","","box");
       const label=grouped?"全部验收通过":"验收通过";
-      controls += btn("accept", j.workflow?.delivery==="github"?label+"并推送 main":label, "primary", "check");
+      controls += btn("accept", j.mergeQueue?label+"并排队合并":j.workflow?.delivery==="github"?label+"并推送 main":label,
+        j.mergeQueue && j.mainCheck?.stale?"":"primary", "check");
     }
   } else if (s === "accepted") {
     if (!state.demo) {
@@ -2055,7 +2084,7 @@ function renderDetail(force = false) {
     }
   }
   if (j.kind==="dev" && !grouped && !dependency && has(s,"review error") && has(j.workflow?.base,"main github")) {
-    if(j.sha) more+=btn("updateProjectBase","更新基线并复测","","refresh");
+    if(j.sha && !j.mainCheck?.stale) more+=btn("updateProjectBase","更新基线并复测","","refresh");
     if(j.carry&&s==="error") more+=btn("redoProject","从 main 重新开发","","refresh");
   }
   if (nexus && !j.batch?.partial && has(s, "review accepted published staged")) {
@@ -2170,7 +2199,7 @@ function renderDetail(force = false) {
     (j.conflicts?.length ? fold("mergeFiles","查看冲突文件",list(j.conflicts)) : "") +
     (s === "published" && releaseSummary(j) ? '<small>' + releaseSummary(j) + '</small>' : "") +
     (summary ? (has(s, "coding ready planning inbox") ? '<h4>上一轮进展</h4>' : "") + summary : "") +
-    (noInput ? '<div class="no-input">' + icon("tick", 15) +
+    (noInput && !j.mainCheck?.problem ? '<div class="no-input">' + icon("tick", 15) +
       (state.settings.pause && has(s, "inbox ready staged verify packready release rollback") ? "恢复全局调度后才能继续" : "暂时无需你操作") + '</div>' : "") +
     '</section>') +
     (title ? '<section class="decision' + (s === "error" ? ' blocked' : canReview ? ' review' : '') + '"><h3>' +
@@ -2550,7 +2579,7 @@ document.addEventListener("click", async (e) => {
     case "redoProject":
     case "projectProduct":
     case "detachProject":
-      await post(op,{parent:j.dependsOn},j);
+      if (await post(op,{parent:j.dependsOn},j) && op==="updateProjectBase") toast("已保留副本，正在排队迁移和复测");
       break;
     case "joinReview":
     case "confirmJoin": {
@@ -2698,7 +2727,7 @@ document.addEventListener("click", async (e) => {
           tab = "all";
           renderJobs();
         }
-        if (action === "accept") toast(j.kind === "nexus" ? "演练验收通过" : j.workflow?.delivery==="github"?"已排队复核并推送":"已完成");
+        if (action === "accept") toast(j.kind === "nexus" ? "演练验收通过" : j.mergeQueue?"已验收，已加入本地合并队列":j.workflow?.delivery==="github"?"已排队复核并推送":"已完成");
         if (action === "launch") toast("已请求打开 Nexus");
       }
     }
