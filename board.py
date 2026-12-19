@@ -226,6 +226,8 @@ class Board:
                     "planning","coding","verify","testing","packready","packaging","staged",
                     "review","accepted","release","published","done"):
                 new["dispatchPending"] = False
+            if state=="release" and operation in ("partialAccept","release"):
+                new["mergeOrder"]=lane.next_order(self)
             if operation in ("feedback","switchModel","switchProvider","archive","cancel","shelve","pause"):
                 new.update(carryApproval="",localTicket="",mergeTested="")
             if new.get("sha") != job.get("sha") and ("beta" in job or "betaError" in job):
@@ -362,7 +364,8 @@ class Board:
                                       template=self.notion.template.get("page") if self.notion else None,
                                       jobs=[dict(j, mergePosition=positions.get(batches.leader(j)),
                                                  mergeQueue=lane.platform(self,j),
-                                                 mainCheck=self.main_checks.get(j["id"]),
+                                                 mainCheck=self.main_checks.get(j["id"]) if j["state"] in
+                                                    ("inbox","review","accepted","release") else None,
                                                  committing=batches.leader(j) in self.committing, repairInfo=repair_info(j),
                                                  dependsOn=integration.dependency_id(j, self.jobs, self.main),
                                                  mainWait=holds.get(batches.leader(j), ""),
@@ -1500,6 +1503,8 @@ class Board:
                     else:
                         self.update(j,"error","项目验证失败 · "+error[:180],error=error,resume="verify")
             elif stage == "releasing":
+                if self.sync_remote:
+                    self.sync_requested = True
                 self.update(j, "accepted", "正式发布未完成，请核对原因", error=error)
             else:
                 self.update(j, "error", "需要处理 · "+error[:180], error=error, resume=RETRY[stage])

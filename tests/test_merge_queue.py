@@ -5,7 +5,6 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 from board import Board
-import integration
 import merge_queue as lane
 import pipeline as p
 import workflow
@@ -189,3 +188,56 @@ class QueueTests(unittest.TestCase):
             ship.assert_not_called()
         self.assertEqual((j["state"],j["accepted"],j["carry"]["sha"]),("inbox","",old))
         self.assertTrue(j["needsRecheck"])
+
+    def test_change_during_retest_suspends_merge_not_acceptance(self):
+        j=self.candidate("a.txt")
+        self.accept(j)
+        self.test.side_effect=lambda *_:(self.repo/"draft").write_text("uncommitted")
+        self.stage(j,"releasing")
+        self.assertEqual((j["state"],j["accepted"]),("release",j["sha"]))
+        self.assertIsNone(self.b.select())
+        self.assertEqual(p.head(self.repo),self.base)
+
+    def test_migration_same_file_different_context_always_needs_review(self):
+        file=self.repo/"two.py"
+        file.write_text("alpha=1\n"+"# padding\n"*12+"beta=1\n")
+        self.commit("two")
+        j=self.candidate("two.py",file.read_text().replace("alpha=1","alpha=2").rstrip())
+        file.write_text(file.read_text().replace("beta=1","beta=2"))
+        advanced=self.commit("other")
+        self.accept(j)
+        self.stage(j,"releasing")
+        self.stage(j,"planning")
+        self.stage(j,"testing")
+        self.assertEqual((j["state"],j["accepted"]),("review",""))
+        self.assertTrue(j["needsRecheck"])
+        self.assertEqual(p.head(self.repo),advanced)
+
+    def test_no_migration_while_busy_and_dirty_checkout_blocks_new_jobs(self):
+        j=self.candidate("item.py")
+        (self.repo/"unrelated").write_text("committed")
+        self.commit("unrelated")
+        self.b.running[j["id"]]=threading.Event()
+        lane.scan(self.b)
+        self.assertEqual(j["generation"],1)
+        (self.repo/"dirty").write_text("leave intact")
+        self.b.running.clear()
+        new=self.b.change(dict(action="add",project=self.project,text="second",provider="codex"))["id"]
+        lane.scan(self.b)
+        self.assertIsNone(self.b.select())
+        self.assertIn("dirty",self.b.main_checks[new]["problem"])
+        self.assertEqual(j["state"],"review")
+
+    def test_nexus_shares_order_and_cannot_publish_while_local_merge_runs(self):
+        a=self.candidate("a.py")
+        self.accept(a)
+        b=self.b
+        n=b.jobs[b.change(dict(action="add",text="nexus",provider="codex"))["id"]]
+        b.update(n,"release","confirmed",mergeOrder=lane.next_order(b),dispatchPending=False)
+        self.assertEqual(lane.positions(b)[n["id"]],2)
+        b.update(a,"releasing","busy")
+        b.running[a["id"]]=threading.Event()
+        self.assertIsNone(b.select())
+        b.running.clear()
+        b.update(a,"done","done")
+        self.assertEqual(b.select(),(n,"releasing"))

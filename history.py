@@ -418,7 +418,7 @@ def _diff(a, b, path, src_a, src_b, sha_a, sha_b):
     return result
 
 
-def search(board, project_id, query="", path="", ref="", limit=30):
+def search(board, project_id, query="", path="", ref="", limit=30, *, scan_content=True):
     if not isinstance(project_id, str) or not project_id:
         raise p.Invalid("请选择项目")
     if not isinstance(query, str) or not isinstance(path, str) or not isinstance(ref, str):
@@ -500,7 +500,7 @@ def search(board, project_id, query="", path="", ref="", limit=30):
 
     # Search changed code content too, so an old fix whose commit message differs
     # from the user's keyword is still discoverable.
-    if root and terms and not HEX.fullmatch(query) and len(commit_matches) < count:
+    if scan_content and root and terms and not HEX.fullmatch(query) and len(commit_matches) < count:
         for sha in _content_commits(root, refs, head, raw_terms):
             if any(item["sha"] == sha for item in commit_matches):
                 continue
@@ -736,16 +736,11 @@ def ai_context(board, project_id, job, limit=4):
 
     for token in tokens:
         try:
-            add(search(board, project_id, query=token, limit=limit))
+            add(search(board, project_id, query=token, limit=limit,scan_content=False))
         except p.Invalid:
             continue
         if len(candidates) >= limit:
             break
-    if not candidates:
-        try:
-            add(search(board, project_id, query="", limit=limit))
-        except p.Invalid:
-            pass
 
     entries = []
     for item in candidates[:limit]:

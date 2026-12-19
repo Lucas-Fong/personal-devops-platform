@@ -1010,6 +1010,8 @@ function reason(j) {
       (state.demo ? "演练包已生成" : "本机 Nexus 已更新并启动")
     );
   if (j.state === "release") {
+    if (j.mergePosition && j.kind==="nexus" && j.mergePosition>1)
+      return "已验收，合并队列第 "+j.mergePosition+" 位 · 待复测 v"+j.number;
     if (state.settings.pause) return "恢复调度后复测并合并 main · v" + j.number;
     const busy = state.jobs.find(x => has(x.state, "releasing installing rollingback"));
     if (busy) return "等待 " + busy.id + " " + ({releasing:"发布", installing:"安装", rollingback:"回退"})[busy.state] + "完成";
@@ -1997,7 +1999,10 @@ function renderDetail(force = false) {
     title = "需要你确认更新";
     body = j.batch?.partial ? "<p>main 已变化，旧的合并授权不能沿用。可保留通过项的原分支，返回待准备验收。</p>" :
       "<p>保留原版本，迁移后核对构建输入，按需复测和打包。更新后需要重新验收。</p>";
-    controls = btn("rebase", j.batch?.partial ? "返回待准备验收" : "更新并复测", "primary", "refresh");
+    const conflicts = j.mainCheck?.head===state.main && j.mainCheck?.sha===j.sha ? j.mainCheck.files || [] : [];
+    if (conflicts.length) body+=section("冲突文件",list(conflicts.slice(0,12)))+
+      "<p>由原执行 AI 处理可合并的文本冲突，遇到互斥要求会停下等你确认。</p>";
+    controls = btn("rebase", j.batch?.partial ? "返回待准备验收" : conflicts.length?"交给 AI 解决冲突并复测":"更新并复测", "primary", "refresh");
   } else if (prior && !dependency) {
     title = "需要你先处理上一条需求";
     body = "<p>" + esc(prior.id + " · " + prior.title) + "</p>";

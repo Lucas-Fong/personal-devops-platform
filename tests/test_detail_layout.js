@@ -573,3 +573,11 @@ test("本地合并排队、预检及冲突复测在任务卡可见",()=>{
   assert.doesNotMatch(blocked,/暂时无需你操作/);
   assert.match(render({...task,needsRecheck:true}),/请重新验收合并结果/);
 });
+
+test("Nexus 基线改变显示冲突范围，保留重新验收要求",()=>{
+  const html=render({state:"review",base:"previous",sha:"tested",mainCheck:{head:"base",sha:"tested",files:["Sources/Widget.swift"]}});
+  assert.match(html,/交给 AI 解决冲突并复测/);
+  assert.match(html,/Sources\/Widget.swift/);
+  assert.match(html,/重新验收/);
+  assert.doesNotMatch(html,/data-do="accept"/);
+});
