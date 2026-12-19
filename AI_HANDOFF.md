@@ -44,7 +44,7 @@ fi
 | 启动、运行副本、本机接口 | `devops`、`server.py` |
 | 状态、调度、任务记录与并发 | `board.py`、`integration.py`、`review_batch.py` |
 | 项目创建、偏好、通用开发与文稿交付 | `project_setup.py`、`projects.py`、`workflow.py` |
-| AI 选择、执行、会话和交接 | `providers/`、`board.py` 的 `ask` 和 `switchProvider`、`pipeline.py` 的 `ask`、`codex_chat.py`、`tests/test_providers.py` |
+| AI 角色、模型、选择、执行、会话和交接 | `providers/`（`global_pool`/`project_pool`/`pool_limit`）、`board.py` 的 `dispatchPending`/`dispatch_job`/`ask`/`switchProvider`、`pipeline.py` 的 `ask`、`codex_chat.py`、`tests/test_providers.py` |
 | 附件、Notion 和清理 | `attachments.py`、`notion_sync.py`、`purge.py` |
 | Nexus 构建、安装、正式发布及内测 | `pipeline.py`、`runner_cache.py`、`installer.py`、`release.py`、`beta_release.py`、`beta_dmg.py` |
 | 页面与回归测试 | `web/`、`tests/`。操作说明见 [README](README.md)，[验证记录](验证记录.md) 只代表当时结果。 |
@@ -79,12 +79,13 @@ demo_dir="$(mktemp -d)" && python3 server.py --demo-dir "$demo_dir" --port 47832
 
 **桌面工具接手源码**　用 WorkBuddy、DeepSeek Harness、CodeBuddy 或 Codex 在本机打开这个目录。按本文开头核对 Git 和原任务。每次交接说明本轮目标、用户限制、分支和提交、未提交文件、已验证和未验证的路径、运行版是否已重载。不要把私有对话全文或凭证写入仓库。在外部会话里追问不会自动更新工作台。
 
-**工作台派发新任务**　项目选「DevOps 开发平台」可开发工作台本身，选「Nexus」可安排应用开发。先在「调度设置」测试对应 AI，确认结果后按授权设置全局、项目或本条需求的 AI。命令行用 `./devops add --project 'DevOps 开发平台' --ai codebuddy` 从标准输入读取原文，明确排队后才执行。省略项目会发给 Nexus，务必核对。可用 `./devops add --help` 查看本版接入清单。WorkBuddy 可作为外部开发工具，目前工作台的腾讯后台入口是 CodeBuddy CLI。
+**工作台派发新任务**　项目选「DevOps 开发平台」可开发工作台本身，选「Nexus」可安排应用开发。先在「调度设置」测试对应 AI，选择「调度 AI」及其模型，并在「执行 AI 池」勾选参与执行的 AI、为每个 AI 分别设置模型和并行上限。新需求若在提交时直接指定执行池内的 AI 则直接执行；否则带 `dispatchPending`，由调度 AI 从执行池候选中只读分派；`./devops add --ai codebuddy` 指定的 AI 不在池内时仍进入分派，失败时回退池内第一个 AI。项目配置可从全局池限定子集并覆盖模型与并行上限（`executePool`）。命令行用 `./devops add --project 'DevOps 开发平台'` 从标准输入读取原文，明确排队后才执行。省略项目会发给 Nexus，务必核对。可用 `./devops add --help` 查看本版接入清单。WorkBuddy 可作为外部开发工具，目前工作台的腾讯后台入口是 CodeBuddy CLI。
 
 **同一需求跨 AI 交接**　用户同意更换后，在原卡操作。执行中先暂停该条，等进程和对话同步结束。选择「更换 AI」并确认。新 AI 按原状态继续，在下一次模型调用时收到原要求、反馈、计划、验收条件、可用附件、差异文件和诊断摘要，可读当前独立工作目录。旧会话 ID 保留，不跨工具续用。已暂停或出错的需求还需继续或重试，待验收任务经打回才重新开发。联合任务、已授权合并或正在等待构建授权时不直接更换。没有自动转发或自动重派。
 
 ## 新增后台接入模块
 
 1. 参照 `providers/codebuddy.py` 或 `providers/dsh.py` 新建模块，在 `providers/__init__.py` 显式导入并加入 `REGISTRY`。声明稳定的 `ID`、显示名 `NAME`、固定命令 `EXE`、图片能力 `IMAGES`、Codex 深链能力 `CHAT_LINK`。启动复制清单、命令行选项、设置、项目、任务选择器和并行限制共用注册表。不要接收用户传入的可执行路径或命令模板。
-2. 实现 `run`，接收本轮目录、规则、输入、输出 schema、权限、超时、停止信号和可选会话。校验目录、会话和最终成功状态，只有确认归属后才用 `on_thread` 记录会话和可取得的模型名。返回最终 JSON 对象，字段由 `pipeline.ask` 校验。保留只读拆解、限定目录写入、禁用无关工具和取消进程组。错误要明确返回，不能偷偷切到另一家服务。
+2. 实现 `run`，接收本轮目录、规则、输入、输出 schema、权限、超时、停止信号、可选会话和 `model`。校验目录、会话和最终成功状态，只有确认归属后才用 `on_thread` 记录会话和可取得的模型名。返回最终 JSON 对象，字段由 `pipeline.ask` 校验。保留只读拆解、限定目录写入、禁用无关工具和取消进程组。错误要明确返回，不能偷偷切到另一家服务。
 3. 仅支持只读回执的工具实现 `receipt`。跨工具不要打开、写入或删除其他后台的会话。登录和模型配置由相应 CLI 管理。测试补全、拆解、修改、续聊、异常输出、暂停、附件和交接，使用临时仓库核验实际文件。工作台继续负责 Git、测试、安装、验收和发布。
+4. 实现 `models()`，从工具本身取得可选模型，返回模型 ID 和显示名的二元组列表。列表有短时缓存。只取清单，不读取或复制认证信息。执行入口使用 `providers.model_for` 解析已冻结的任务模型和项目覆盖。全局 `providerModels` 保留未启用 AI 的默认选项，能否自动分派仍由 `executePool` 决定。校验模型下拉框在调度设置、Nexus 和绑定目录的软件项目中都能正确保存和回显。

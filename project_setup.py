@@ -309,14 +309,21 @@ def suggest(board, data):
         output = p.schema(background=p.TEXT, **{k:p.TEXT for k in LABELS})
         prompt += ("background 写项目背景，audience 使用对象，output 交付要求，verify 验收标准，"
                    "limits 工作约定。每项不超过 160 字。")
-    provider = providers.resolve(board.cfg, {}, data.get("provider",board.projects.get(data.get("project"),{}).get("provider","")))
+    project = board.projects.get(data.get("project")) if data.get("project") else None
+    if "executePool" in data:
+        project = {"executePool": providers.project_pool_input(data["executePool"], providers.global_pool(board.cfg))}
+    if data.get("provider"):
+        provider = providers.choice(data["provider"])
+        model = providers.model_for(board.cfg, project or {}, provider)
+    else:
+        provider, model = providers.role(board.cfg, project or {}, "execute")
     with tempfile.TemporaryDirectory(prefix="project-brief-") as temp:
         work = Path(temp)/"brief"
         work.mkdir()
         p.git(work,"init","-q","-b","main")
         try:
             answer = p.ask(work, {"context":inputs}, read_only=True, output=output,
-                           instructions=prompt, timeout=100, provider=provider)
+                           instructions=prompt, timeout=100, provider=provider, model=model)
         except (p.Invalid,OSError) as exc:
             raise p.Invalid(providers.get(provider).NAME+" 补全暂时不可用，请检查登录和网络。已保留模板，可直接编辑后继续。") from exc
     if plain_text:
@@ -368,7 +375,13 @@ def create(board, data):
               "新仓库还没有远端 main，请先选择本地 main")
     background = clean(data.get("background",""),6000)
     project = projects.profile(clean(data["name"],60),kind,"",background,format_prefs(prefs))
-    project["provider"] = providers.choice(data.get("provider",""), inherit=True)
+    if data.get("executePool") is not None:
+        project["executePool"] = providers.project_pool_input(data["executePool"], providers.global_pool(board.cfg))
+    else:
+        project["provider"] = providers.choice(data.get("provider",""), inherit=True)
+        project["executeModel"] = providers.model(data.get("executeModel",""))
+    project["dispatchProvider"] = providers.choice(data.get("dispatchProvider",""), inherit=True)
+    project["dispatchModel"] = providers.model(data.get("dispatchModel",""))
     if info["files"]:
         check(data.get("confirmBase") is True, "请先核对本地首次提交的文件")
     if kind=="dev" and options["base"]=="main" and info["repo"]:

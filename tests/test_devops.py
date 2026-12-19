@@ -35,7 +35,10 @@ class Workflow(unittest.TestCase):
 
     def add(self,text="验收修改",**kw):
         key=self.board.change(dict(action="add",text=text,**kw))["id"]
-        return self.board.jobs[key]
+        j=self.board.jobs[key]
+        j["dispatchPending"]=False
+        self.board.save(key,j)
+        return j
 
     def act(self,j,action,**kw):
         return self.board.change(dict(action=action,id=j["id"],rev=j["rev"],**kw))

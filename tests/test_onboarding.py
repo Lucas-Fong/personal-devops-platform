@@ -307,6 +307,8 @@ class Onboarding(unittest.TestCase):
         a=self.create(options={"parallel":1})["id"]
         b=self.create(name="项目乙")["id"]
         first,second,third=[self.command("add",project=k,text="测试")["id"] for k in (a,a,b)]
+        for key in (first,second,third):
+            self.b.jobs[key]["dispatchPending"]=False
         self.b.running[first]=threading.Event()
         self.b.jobs[first]["state"]="planning"
         self.assertEqual(self.b.select()[0]["id"],third)

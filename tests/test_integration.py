@@ -39,7 +39,7 @@ class Migration(unittest.TestCase):
     def task(self, title, state="ready", **kw):
         key = self.b.change({"action":"add", "text":title})["id"]
         j = self.b.jobs[key]
-        self.b.update(j, state, "任务", area="设置", **kw)
+        self.b.update(j, state, "任务", area="设置", dispatchPending=False, **kw)
         self.b.sync_requested = False
         return j
 

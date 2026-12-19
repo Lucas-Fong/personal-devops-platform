@@ -20,26 +20,127 @@ function aiOptions(value, inherit="", skip="", images=false) {
     return option(p.id,p.name+(hint?" · "+hint:""),!!hint);
   }).join("");
 }
-function projectAISelect(value) {
-  return '<label class="stack">项目默认 AI<select name="provider" id="projectAI">'+
-    aiOptions(value||"","跟随全局 · "+aiName(state.settings.provider))+
-    '</select></label><p class="small note-text">用于偏好补全和新需求，已有任务沿用原 AI。</p>';
+function modelOptions(providerId, value, noneLabel = "CLI 默认") {
+  const rows = (state.providers || []).find(p => p.id === providerId)?.models || [];
+  const current = String(value || "");
+  const option = (v, label) => '<option value="' + esc(v) + '"' + (v === current ? " selected" : "") + ">" + esc(label) + "</option>";
+  const seen = new Set();
+  let html = option("", noneLabel);
+  for (const item of rows) {
+    const id = typeof item === "string" ? item : item.id;
+    const name = typeof item === "string" ? item : item.name || id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    html += option(id, name === id ? id : name);
+  }
+  if (current && !seen.has(current)) html += option(current, current + "（当前配置）");
+  return html;
+}
+function modelProbe(key, model) {
+  const last = state.probes?.[key];
+  return last && (last.model || "") === (model || "") ? last : null;
+}
+function modelStatus(p, model, testing) {
+  if (!p?.installed) return "未检测到命令";
+  if (testing) return "正在测试…";
+  return modelProbe(p.id, model)?.message || (p.models?.length ? "此模型未测试" : "暂无模型清单，沿用 CLI 默认");
+}
+function updateProbeRow(row) {
+  const key = row.dataset.poolRow, button = row.querySelector("[data-ai]");
+  const field = row.querySelector("[data-pool-model]"), label = row.querySelector('[role="status"]');
+  const p = state.providers.find(p=>p.id===key), testing = !!button.dataset.pending || state.testingAI?.includes(key);
+  label.textContent = modelStatus(p, field.value, testing);
+  label.classList.toggle("ai-failed", !testing && modelProbe(key,field.value)?.ok===false);
+  label.classList.toggle("ai-connected", !testing && modelProbe(key,field.value)?.ok===true);
+  button.disabled = !!testing || !p?.installed;
+  field.disabled = !!testing;
+}
+function poolEntries(s) {
+  if (Array.isArray(s?.executePool) && s.executePool.length)
+    return s.executePool.map(e=>({provider:e.provider, model:e.model||"", limit:e.limit||1}));
+  const key = s?.provider || "codex";
+  return [{provider:key, model:s?.executeModel || "", limit:s?.providerLimits?.[key] || Math.min(4, s?.limit || 2)}];
+}
+function effectivePool(project) {
+  const base = poolEntries(state.settings);
+  if (!project) return base;
+  if (Array.isArray(project.executePool) && project.executePool.length) {
+    const map = new Map(project.executePool.map(e=>[e.provider,e]));
+    const out = base.filter(e=>map.has(e.provider)).map(e=>{
+      const o = map.get(e.provider);
+      return {provider:e.provider, model:o.model || e.model, limit:o.limit || e.limit};
+    });
+    if (out.length) return out;
+  } else if (project.provider) {
+    const e = base.find(x=>x.provider===project.provider);
+    return [{provider:project.provider, model:project.executeModel || e?.model || "", limit:e?.limit || 2}];
+  }
+  return base;
+}
+function projectPoolHTML(project) {
+  const base = poolEntries(state.settings);
+  const chosen = Array.isArray(project?.executePool) ? project.executePool : null;
+  const map = new Map((chosen || []).map(e=>[e.provider, e]));
+  const rows = base.map(e=>{
+    const providerInfo = (state.providers||[]).find(x=>x.id===e.provider) || {id:e.provider, name:e.provider};
+    const sel = map.get(e.provider);
+    const checked = chosen ? !!sel : false;
+    return '<div class="pool-item"><label class="pool-head"><input type="checkbox" data-project-pool="'+esc(e.provider)+'"'+(checked?' checked':'')+'> '+esc(providerInfo.name)+'</label>'+
+      '<span class="pool-fields"><select class="field" data-project-model="'+esc(e.provider)+'" aria-label="'+esc(providerInfo.name)+' 本项目模型">'+
+      modelOptions(e.provider, sel?.model || "", "跟随全局 · " + (e.model || "CLI 默认"))+'</select>'+
+      '<select data-project-limit="'+esc(e.provider)+'" aria-label="'+esc(providerInfo.name)+' 本项目并行上限">'+
+      [0,1,2,3,4].map(n=>'<option value="'+n+'"'+(n===(sel?.limit || 0)?' selected':'')+'>'+(n?'并行 '+n+' 项':'并行跟随全局 · '+e.limit+' 项')+'</option>').join('')+
+      '</select></span></div>';
+  }).join("");
+  return '<div class="project-pool"><div class="small">本项目执行 AI（从全局执行池中勾选；都不勾选则跟随全局池）</div>'+rows+'</div>';
+}
+function projectAISelect(dispatchProvider = "", dispatchModel = "", project = null, globalOnly = false) {
+  const dispatchKey = dispatchProvider || state.settings.dispatchProvider || "codex";
+  const inheritModel = dispatchProvider ? "CLI 默认" : "跟随全局 · " + (state.settings.dispatchModel || "CLI 默认");
+  return '<div class="ai-project"><label class="stack">项目调度 AI<select name="dispatchProvider" id="projectDispatchAI">'+
+    aiOptions(dispatchProvider || "", "跟随全局 · " + aiName(state.settings.dispatchProvider)) +
+    '</select></label><label class="stack">调度模型<select class="field" name="dispatchModel" id="projectDispatchModel" aria-label="项目调度模型">'+
+    modelOptions(dispatchKey, dispatchModel || "", inheritModel) + '</select></label></div>'+
+    (globalOnly
+      ? '<p class="small note-text">执行 AI 跟随全局执行池，创建后可在项目配置中限定本项目可用的执行 AI、模型与并行上限。</p>'
+      : projectPoolHTML(project) + '<p class="small note-text">调度 AI 负责新需求分派，只能在执行池内选择。本项目勾选后只从勾选的 AI 中分派；模型与并行留空即跟随全局。已有任务沿用原 AI 和模型。</p>');
+}
+function readProjectPool(root) {
+  const picked = [...root.querySelectorAll("[data-project-pool]")].filter(el=>el.checked).map(el=>{
+    const key = el.dataset.projectPool;
+    const row = el.closest(".pool-item");
+    return {provider: key, model: row.querySelector("[data-project-model]").value.trim(),
+      limit: Number(row.querySelector("[data-project-limit]").value) || 0};
+  });
+  return picked.length ? picked : null;
 }
 function providerSettings(s) {
-  return '<section class="ai-prefs"><label class="stack">全局默认 AI<select id="defaultAI">'+
-    aiOptions(s.provider||"codex")+'</select></label><p class="small">项目和单条需求可单独指定。只影响新任务，失败后不会自动转给其他平台。</p>'+
-    '<h4>各 AI 并行上限</h4>' + (state.providers||[]).map(p=>{
-      const value=s.providerLimits?.[p.id]||0;
-      const status=state.probes?.[p.id];
-      const testing=state.testingAI?.includes(p.id);
-      return '<div class="ai-row"><div><b>'+esc(p.name)+'</b><small id="ai-status-'+esc(p.id)+'" role="status"'+
-        (status?.ok===false&&!testing?' class="ai-failed"':'')+'>'+
-        esc(!p.installed?"未检测到命令":testing?"正在测试…":status?.message || "已安装 · 未测试")+'</small></div>'+
-        '<select data-limit="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 并行上限">'+[0,1,2,3,4].map(n=>
-          '<option value="'+n+'"'+(n===value?' selected':'')+'>'+(n?n+" 项":"跟随总数")+'</option>').join("")+
-        '</select><button class="btn flat" data-do="testProvider" data-ai="'+esc(p.id)+'"'+
-        (!p.installed||testing?' disabled':'')+'>测试连接</button></div>';
-    }).join("")+'<p class="small">测试会调用一次对应 AI，只发送固定测试文字。实际并发还受 AI 总数和项目上限约束。</p></section>';
+  const entries = poolEntries(s);
+  const map = new Map(entries.map(e=>[e.provider, e]));
+  const row = (label, id, modelId, value, model, hint) =>
+    '<div class="ai-role"><label class="stack">'+label+'<select id="'+id+'">'+aiOptions(value)+'</select></label>'+
+    '<label class="stack">模型<select class="field" id="'+modelId+'" aria-label="调度模型">'+modelOptions(value || "codex", model, "CLI 默认")+'</select></label></div>'+
+    '<p class="small">'+hint+'</p>';
+  const rows = (state.providers||[]).map(p=>{
+    const on = map.has(p.id);
+    const e = map.get(p.id) || {model:s.providerModels?.[p.id] || "", limit:2};
+    const status = modelProbe(p.id, e.model);
+    const testing = state.testingAI?.includes(p.id);
+    return '<div class="ai-pool-row'+(on?'':' off')+'" data-pool-row="'+esc(p.id)+'">'+
+      '<label class="pool-head"><input type="checkbox" data-pool-on="'+esc(p.id)+'"'+(on?' checked':'')+'> <b>'+esc(p.name)+'</b></label>'+
+      '<small id="ai-status-'+esc(p.id)+'" role="status"'+(status&&!testing?' class="'+(status.ok?'ai-connected':'ai-failed')+'"':'')+'>'+
+      esc(modelStatus(p, e.model, testing))+'</small>'+
+      '<label class="pool-field">默认模型<select class="field" data-pool-model="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 模型"'+(testing?' disabled':'')+'>'+modelOptions(p.id, e.model, "CLI 默认")+'</select></label>'+
+      '<label class="pool-field">并行<select data-pool-limit="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 并行上限">'+
+      [1,2,3,4].map(n=>'<option value="'+n+'"'+(n===(e.limit||2)?' selected':'')+'>'+n+' 项</option>').join('')+'</select></label>'+
+      '<button class="btn flat" data-do="testProvider" data-ai="'+esc(p.id)+'"'+(!p.installed||testing?' disabled':'')+'>测试连接</button></div>';
+  }).join("");
+  return '<section class="ai-prefs"><h4>调度 AI</h4>'+
+    row("调度 AI","dispatchAI","dispatchModel",s.dispatchProvider||"codex",s.dispatchModel,
+      "提交时直接指定池内 AI 可跳过调度。未指定时由调度 AI 选择，调度失败时使用池内第一个 AI。")+
+    '<h4>执行 AI 池</h4><p class="small">勾选后参与新任务分派。未勾选时也能保存默认模型。已有任务不受影响。</p>'+
+    '<div class="ai-pool">'+rows+'</div>'+
+    '<p class="small">测试连接会用所选模型发送一次固定测试文字。DeepSeek Harness 复用本机 API 配置，无需在工作台填写密钥。</p></section>';
 }
 function handoffPanel(j) {
   const old=j.provider||"codex";
@@ -195,24 +296,46 @@ const policies = {
 const projectFor = (id) => state?.projects.find(p => p.id === id);
 const draftProviders = new Map();
 function showTaskProvider(p) {
-  const select=$("taskAI"), key=p.provider || state.settings.provider || "codex";
+  const select=$("taskAI"), pool=effectivePool(p);
+  const key=pool[0]?.provider || p.provider || state.settings.provider || "codex";
+  const dispatch=p.dispatchProvider || state.settings.dispatchProvider || "codex";
   $("aiChoice").hidden=p.kind==="manual";
   if (p.kind==="manual") return;
-  const value=draftProviders.get(p.id)||"";
-  const html=aiOptions(value,"默认 · "+aiName(key));
+  const value=pool.find(e=>e.provider===draftProviders.get(p.id))?.provider||"";
+  const html='<option value="">由调度 AI 决定</option>'+pool.map(e=>{
+    const a=state.providers?.find(x=>x.id===e.provider) || {name:e.provider};
+    return '<option value="'+esc(e.provider)+'">'+esc(a.name)+'</option>';
+  }).join("");
   if (select.dataset.options!==html) {
     select.innerHTML=html;
     select.dataset.options=html;
   }
   select.value=value;
   const target=state.providers?.find(a=>a.id===(value||key));
-  const result=state.probes?.[value||key];
+  const model=pool.find(e=>e.provider===(value||key))?.model;
+  const result=modelProbe(value||key, model);
   $("taskAIHint").textContent=target&&!target.installed?"未安装":result?.ok===false?"连接失败，请检查调度设置":
-    target&&!target.images?"暂不支持图片附件":"";
+    value?"指定 "+aiName(value)+" 执行 · "+(model || "CLI 默认"):
+    aiName(dispatch)+" 调度 · 默认 "+aiName(key)+" · "+(model || "CLI 默认");
 }
 $("taskAI").addEventListener("change", e=>{
   draftProviders.set(selected,e.target.value);
   showTaskProvider(currentProject());
+});
+document.addEventListener("change", e=>{
+  const box=e.target.closest("[data-pool-on]");
+  if(box) box.closest("[data-pool-row]").classList.toggle("off", !box.checked);
+  if(e.target.matches("[data-pool-model]")) updateProbeRow(e.target.closest("[data-pool-row]"));
+  if(e.target.closest("#prefs") && e.target.matches("[data-project-model],[data-project-limit]") && e.target.value && e.target.value!=="0")
+    e.target.closest(".pool-item").querySelector("[data-project-pool]").checked=true;
+  if(e.target.id==="dispatchAI" && $("dispatchModel"))
+    $("dispatchModel").innerHTML=modelOptions(e.target.value, "", "CLI 默认");
+  if(e.target.id==="projectDispatchAI" && $("projectDispatchModel")) {
+    const own=e.target.value;
+    const inherit="跟随全局 · "+((state.settings&&state.settings.dispatchModel)||"CLI 默认");
+    $("projectDispatchModel").innerHTML=modelOptions(own || (state.settings&&state.settings.dispatchProvider) || "codex",
+      "", own ? "CLI 默认" : inherit);
+  }
 });
 let selected = localStorage.getItem("current-project") || "nexus", allProjects = false;
 const currentProject = () => projectFor(selected) || projectFor("nexus");
@@ -331,7 +454,7 @@ function projectDialog(create) {
   d.innerHTML = '<div class="row dialog-head"><h2 id="pref-title">' + esc(p.name) + ' · 项目配置</h2><span class="spacer"></span>' + closeBtn + '</div><div class="dialog-body">' +
     '<p class="small">' + esc(policies[p.kind]) + (p.repo ? '<br><code>' + esc(p.repo) + '</code>' : '') + '</p>' +
     (p.id === "nexus" && !state.demo ? '<details id="distributionPanel"><summary>内测发布</summary><div id="distribution"></div></details>' : "") +
-    (p.kind!=="manual"?projectAISelect(p.provider):"") +
+    (p.kind!=="manual"?projectAISelect(p.dispatchProvider,p.dispatchModel,p):"") +
     field("项目背景","background",p.background,6000) + field("项目配置 · 交付要求和限制","config",p.config,3000) +
     '<p class="small note-text">仅用于本项目后续任务。请勿填写密钥。</p>' +
     setupAdvanced(p.kind,p.options || {interval:60,parallel:4,delivery:"manual"},true,
@@ -374,6 +497,8 @@ const stopping = (j) => ({ paused: "正在暂停", shelved: "正在搁置", canc
 const phase = (s, k) =>
   k === "work" && s === "coding" ? "撰写中" : k === "work" && s === "ready" ? "等待撰写" : info[s][0];
 function taskPhase(j) {
+  if (j.dispatchPending && has(j.state,"inbox ready"))
+    return (state.dispatching||[]).includes(j.id) ? "分派中" : "待分派";
   if (j.kind==="dev" && j.dependsOn && j.state==="packready") return "等待合入";
   if (j.kind==="dev" && !j.workflow?.test && has(j.state,"verify testing")) return j.state==="verify"?"等待核对":"核对中";
   if (j.batch && j.state === "review") return "联合验收";
@@ -528,14 +653,7 @@ function render() {
   renderProject();
   if ($("prefs").open) {
     renderDistribution();
-    for (const el of $("prefs").querySelectorAll("[data-ai]")) {
-      const key=el.dataset.ai, status=state.probes?.[key], testing=state.testingAI?.includes(key);
-      const label=$("ai-status-"+key);
-      if (el.dataset.pending || !label || (!status && !testing)) continue;
-      label.textContent=testing?"正在测试…":status.message;
-      label.classList.toggle("ai-failed", !testing && !status.ok);
-      el.disabled=!!testing || !state.providers.find(p=>p.id===key)?.installed;
-    }
+    for (const row of $("prefs").querySelectorAll("[data-pool-row]")) updateProbeRow(row);
   }
   const a = jobs.filter((j) => has(j.state, "coding planning"));
   const working = jobs.filter(j => batchLead(j) && active(j.state));
@@ -557,7 +675,7 @@ function render() {
     ' <span class="mono">' +
     (working.length ? working.length + " 项运行" : "空闲") +
     "</span>";
-  $("signal").title = "AI " + a.length + "/" + settings.limit +
+  $("signal").title = "AI " + (a.length + (state.dispatching?.length || 0)) + "/" + settings.limit +
     " · 测试 " + working.filter(x => x.state === "testing").length + "/" + settings.testLimit +
     " · 打包 " + working.filter(x => x.state === "packaging").length + "/" + settings.packLimit;
   $("signal").className = "signal" + (paused || issue ? " off" : "");
@@ -791,6 +909,8 @@ function reason(j) {
   if (j.kind !== "nexus" && j.state === "review") return j.summary || j.events.at(-1).msg;
   if (state.settings.pause && has(j.state, "inbox ready verify packready staged rollback"))
     return "调度已暂停";
+  if (j.dispatchPending && has(j.state,"inbox ready"))
+    return (state.dispatching||[]).includes(j.id) ? "调度 AI 正在决定执行 AI" : "等待调度 AI 分派执行 AI";
   if (has(j.state,"inbox ready") && state.settings.providerLimits?.[j.provider||"codex"] &&
       state.jobs.filter(x=>(x.provider||"codex")===(j.provider||"codex") && has(x.state,"planning coding")).length>=state.settings.providerLimits[j.provider||"codex"])
     return aiName(j.provider)+" 已达并行上限，等待空位";
@@ -1158,7 +1278,8 @@ function renderJobs() {
               (j.batch && !has(j.state,"published done") ? j.batch.ids.length + " 项需求" : j.id) +
               "</span>" +
               badge(j) +
-              (j.kind!=="manual" && !j.batch ? '<span class="ai-tag">'+esc(aiName(j.provider))+'</span>' : "") +
+              (j.kind!=="manual" && !j.batch ? '<span class="ai-tag" title="执行 AI · '+esc(aiName(j.provider))+(j.model?" · "+esc(j.model):"")+'">'+
+                (j.dispatchPending && has(j.state,"inbox ready") ? "待调度" : esc(aiName(j.provider)))+'</span>' : "") +
               (j.attachments?.length ? '<span class="attachment-count" title="附件">' + icon("clip",13) + j.attachments.length + '</span>' : "") +
               (j.priority
                 ? '<span class="priority">' + icon("flag", 14) + "</span>"
@@ -1195,7 +1316,7 @@ function renderJobs() {
 function prefs() {
   let d = $("prefs"),
     s = state.settings;
-  const limits = [["limit", "AI 总数"], ["testLimit", "自动测试"], ["packLimit", "本机打包"]]
+  const limits = [["testLimit", "自动测试"], ["packLimit", "本机打包"]]
     .map(([key, label]) => '<label>' + label + '<select id="' + key + '">' +
       [1, 2, 3, 4].map(n => '<option value="' + n + '"' + (s[key] === n ? " selected" : "") +
         '>' + n + ' 项</option>').join("") + '</select></label>').join("");
@@ -1812,8 +1933,14 @@ function renderDetail(force = false) {
     (j.link?.page ? linkTo(j.link.page, "Notion") : j.export ? '<small>等待同步 Notion</small>' : "") +
     closeBtn + '</div><div class="dialog-body task-detail">' +
     '<div class="request-block"><h2 id="task-title">' + (grouped ? (partial ? "部分验收 · 通过 " : "同一测试版 · ") + group.length + " 项需求" : esc(j.title)) + '</h2>' +
-    (!manual && !grouped ? '<div class="ai-label">执行 AI · '+esc(aiName(j.provider))+
-      (j.conversation?.model?" · "+esc(j.conversation.model):"")+'</div>' : "") +
+    (!manual && !grouped ? '<div class="ai-label">'+
+      (j.dispatchPending && has(s,"inbox ready")
+        ? "调度 AI · "+esc(aiName(state.settings.dispatchProvider))+" · 等待分派执行 AI"
+        : "执行 AI · "+esc(aiName(j.provider))+
+          (j.model||j.conversation?.model?" · "+esc(j.model||j.conversation.model):"")+
+          (j.dispatchBy?" · 由 "+esc(aiName(j.dispatchBy))+" 分派":"")+
+          (j.dispatchReason?" · "+esc(j.dispatchReason):""))+
+      '</div>' : "") +
     groupNav + (partial ? '<p class="small">已打回 ' + esc(partial.rejected.join("、")) +
       (state.installed?.sha === partial.reviewed ? '。本机仍是包含打回项的测试版。' : '。') + '</p>' : '') +
     (proof ? "" : requestDetails) + '</div>' +
@@ -1966,18 +2093,28 @@ document.addEventListener("click", async (e) => {
   switch (op) {
     case "testProvider": {
       const key=el.dataset.ai, label=$("ai-status-"+key);
+      const row = el.closest("[data-pool-row]");
+      const model = row ? row.querySelector("[data-pool-model]").value.trim()
+        : key===$("dispatchAI")?.value ? $("dispatchModel").value.trim() : undefined;
       el.disabled=true;
       el.dataset.pending="1";
-      label.classList.remove("ai-failed");
+      if (row) row.querySelector("[data-pool-model]").disabled=true;
+      label.classList.remove("ai-failed","ai-connected");
       label.textContent="正在测试…";
       try {
         const result=await fetch("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Nexus":state.csrf},
-          body:JSON.stringify({action:"testProvider",provider:key})});
+          body:JSON.stringify({action:"testProvider",provider:key,...(model!==undefined?{model}:{})})});
         const data=await result.json();
         label.textContent=data.message||data.error||"测试未完成";
         label.classList.toggle("ai-failed",!data.ok);
+        label.classList.toggle("ai-connected",!!data.ok);
       } catch { label.textContent="无法连接工作台，请重试"; }
-      finally { delete el.dataset.pending; el.disabled=false; await sync(); }
+      finally {
+        delete el.dataset.pending;
+        el.disabled=false;
+        if (row) row.querySelector("[data-pool-model]").disabled=false;
+        await sync();
+      }
       break;
     }
     case "prepareProvider":
@@ -2022,7 +2159,11 @@ document.addEventListener("click", async (e) => {
       notionDialog();
       break;
     case "saveProfile": {
-      const result = await post("project", {project:selected,provider:$("projectAI")?.value || "", background:$("background").value.trim(),
+      const result = await post("project", {project:selected,
+        dispatchProvider:$("projectDispatchAI")?.value || "",
+        dispatchModel:$("projectDispatchModel")?.value.trim() || "",
+        ...($("prefs").querySelector("[data-project-pool]") ? {executePool: readProjectPool($("prefs"))} : {}),
+        background:$("background").value.trim(),
         config:$("config").value.trim(),options:{interval:Number($('prefs').querySelector('[name="setupInterval"]')?.value ?? currentProject().options?.interval ?? 60),parallel:Number($('prefs').querySelector('[name="setupLimit"]').value),
           related:$('prefs').querySelector('[name="related"]')?.checked,joint:$('prefs').querySelector('[name="joint"]')?.checked,delivery:"manual"}});
       if (result) {
@@ -2088,9 +2229,16 @@ document.addEventListener("click", async (e) => {
     case "save":
       if ($("defaultPrefs") && $("defaultPrefs").value !== state.onboarding?.defaults &&
           !await post("globalPreference",{text:$("defaultPrefs").value})) break;
-      if (await post("settings", {provider:$("defaultAI").value,
-          providerLimits:Object.fromEntries([...$("prefs").querySelectorAll("[data-limit]")].filter(el=>Number(el.value)).map(el=>[el.dataset.limit,Number(el.value)])),
-          limit: Number($("limit").value),
+      const pool = [...$("prefs").querySelectorAll("[data-pool-row]")].filter(row=>
+        row.querySelector("[data-pool-on]").checked).map(row=>({
+          provider: row.dataset.poolRow,
+          model: row.querySelector("[data-pool-model]").value.trim(),
+          limit: Number(row.querySelector("[data-pool-limit]").value)}));
+      if (!pool.length) { toast("执行 AI 池至少保留 1 个 AI"); break; }
+      if (await post("settings", {executePool: pool,
+          providerModels:Object.fromEntries([...$("prefs").querySelectorAll("[data-pool-model]")].map(field=>[field.dataset.poolModel,field.value])),
+          dispatchProvider:$("dispatchAI").value,
+          dispatchModel:$("dispatchModel").value.trim(),
           testLimit: Number($("testLimit").value), packLimit: Number($("packLimit").value),
           ...($("autoReview") ? {autoReview:$("autoReview").value === "auto"} : {}) })) {
         $("prefs").close();

@@ -101,6 +101,7 @@ class Board:
         self.test_progress = {}
         self.committing = set()
         self.chat_sync = {}
+        self.dispatching = {}
         self.probes = set()
         self.probe_results = {}
         self.chat_retry = {}
@@ -208,6 +209,11 @@ class Board:
     def _record(self, job, state, message, *, origin="auto", operation=None, **changes):
         with self.lock:
             new = {**job, **changes, "state": state, "updated": now(), "rev": job["rev"]+1}
+            # A job that already moved into execution no longer waits for routing.
+            if new.get("dispatchPending") and state in (
+                    "planning","coding","verify","testing","packready","packaging","staged",
+                    "review","accepted","release","published","done"):
+                new["dispatchPending"] = False
             if new.get("sha") != job.get("sha") and ("beta" in job or "betaError" in job):
                 new.update(beta=None, betaError="")
             event = dict(at=new["updated"], state=state, msg=message[:1800], origin=origin)
@@ -252,8 +258,26 @@ class Board:
             require(len(bg) <= 6000 and len(cfg) <= 3000, "项目资料过长")
             updated = dict(project, background=bg if "background" in data else project.get("background",""),
                            config=cfg if "config" in data else project.get("config",""))
-            if "provider" in data and project["kind"] != "manual":
-                updated["provider"] = providers.choice(data["provider"], inherit=True)
+            if project["kind"] != "manual":
+                if "executePool" in data:
+                    if data["executePool"] is None:
+                        for name in ("executePool", "provider", "executeModel"):
+                            updated.pop(name, None)
+                    else:
+                        updated["executePool"] = providers.project_pool_input(
+                            data["executePool"], providers.global_pool(self.cfg))
+                        updated.pop("provider", None)
+                        updated.pop("executeModel", None)
+                elif "provider" in data or "executeModel" in data:
+                    if "provider" in data:
+                        updated["provider"] = providers.choice(data["provider"], inherit=True)
+                    if "executeModel" in data:
+                        updated["executeModel"] = providers.model(data["executeModel"])
+                    updated.pop("executePool", None)
+                if "dispatchProvider" in data:
+                    updated["dispatchProvider"] = providers.choice(data["dispatchProvider"], inherit=True)
+                if "dispatchModel" in data:
+                    updated["dispatchModel"] = providers.model(data["dispatchModel"])
             if "prefs" in data and project["kind"] in setup.TEMPLATES:
                 prefs = setup.preferences(project["kind"],data["prefs"])
                 updated.update(prefs=prefs, config=setup.format_prefs(prefs), inherit=data.get("inherit") is not False)
@@ -275,7 +299,14 @@ class Board:
                 "项目名已存在，请使用不同名称")
         project = profiles.profile(name, kind, repo, bg, cfg)
         if kind != "manual":
-            project["provider"] = providers.choice(data.get("provider",""), inherit=True)
+            if data.get("executePool") is not None:
+                project["executePool"] = providers.project_pool_input(
+                    data["executePool"], providers.global_pool(self.cfg))
+            else:
+                project["provider"] = providers.choice(data.get("provider",""), inherit=True)
+                project["executeModel"] = providers.model(data.get("executeModel",""))
+            project["dispatchProvider"] = providers.choice(data.get("dispatchProvider",""), inherit=True)
+            project["dispatchModel"] = providers.model(data.get("dispatchModel",""))
         self.save_project(project)
         return {"id": project["id"]}
 
@@ -289,11 +320,14 @@ class Board:
         return data
 
     def view(self):
+        # Reading installed model catalogs may start a CLI. Keep the job lock free.
+        catalog = providers.catalog()
         with self.lock:
             free = shutil.disk_usage(self.home).free
             holds = self.main_waits()
-            return copy.deepcopy(dict(settings=self.cfg, providers=providers.catalog(), probes=self.probe_results,
-                                      testingAI=sorted(self.probes), chatSync=list(self.chat_sync), reviewPrep=batches.plan(self), distribution=self.distribution.state, main=self.main, version=self.revision, installed=self.local,
+            return copy.deepcopy(dict(settings={**self.cfg, "executePool": providers.global_pool(self.cfg)}, providers=catalog, probes=self.probe_results,
+                                      testingAI=sorted(self.probes), chatSync=list(self.chat_sync),
+                                      dispatching=list(self.dispatching), reviewPrep=batches.plan(self), distribution=self.distribution.state, main=self.main, version=self.revision, installed=self.local,
                                       buildLimit=BUILD_LIMIT, buildHold=self.build_hold(free),
                                       nextVersion=release.next_version(self.revision) if self.target else "",
                                       syncing=self.syncing or self.sync_requested, warning=self.warning, synced=self.synced,
@@ -434,12 +468,13 @@ class Board:
         if action == "testProvider":
             require(remote is None and origin == "local", "仅本机可以测试 AI")
             key = providers.choice(data.get("provider"))
+            model = providers.model(data["model"]) if "model" in data else providers.model_for(self.cfg, {}, key)
             with self.lock:
                 require(key not in self.probes, "该 AI 正在测试连接")
                 self.probes.add(key)
             result = None
             try:
-                providers.probe(key)
+                providers.probe(key, model)
                 result = dict(ok=True, message="连接测试通过", at=now())
             except (p.Invalid, OSError) as exc:
                 # Raw CLI failures can include excerpts from a user profile or logs.
@@ -452,6 +487,7 @@ class Board:
                 with self.lock:
                     self.probes.discard(key)
                     if result:
+                        result["model"] = model
                         self.probe_results[key] = result
             return result
         if action in setup.ACTIONS or action == "project":
@@ -494,19 +530,45 @@ class Board:
                 return {}
             if action == "settings":
                 require(origin=="local" and remote is None, "仅本机可以设置调度")
-                backend = {k:self.cfg[k] for k in ("provider","providerLimits") if k in self.cfg}
-                if "provider" in data:
-                    backend["provider"] = providers.choice(data["provider"])
-                if "providerLimits" in data:
-                    backend["providerLimits"] = providers.limits(data["providerLimits"])
+                keys = ("provider","providerLimits","dispatchProvider","executeModel","dispatchModel","executePool","providerModels")
+                backend = {k:self.cfg[k] for k in keys if k in self.cfg}
+                if "providerModels" in data:
+                    backend["providerModels"] = providers.provider_models(data["providerModels"])
+                if "executePool" in data:
+                    chosen = providers.pool(data["executePool"])
+                    defaults = {**(backend.get("providerModels") or {})}
+                    defaults.update({item["provider"]: item["model"] for item in chosen})
+                    backend["providerModels"] = defaults
+                    backend.update(executePool=chosen, provider=chosen[0]["provider"],
+                                   executeModel=chosen[0]["model"],
+                                   providerLimits={item["provider"]: item["limit"] for item in chosen})
+                else:
+                    legacy = any(k in data for k in ("provider","providerLimits","executeModel"))
+                    if "provider" in data:
+                        backend["provider"] = providers.choice(data["provider"])
+                    if "providerLimits" in data:
+                        backend["providerLimits"] = providers.limits(data["providerLimits"])
+                    if "executeModel" in data:
+                        backend["executeModel"] = providers.model(data["executeModel"])
+                    if legacy:
+                        merged = {**self.cfg, **backend, "providerLimits": backend.get("providerLimits") or {}}
+                        backend["executePool"] = providers.global_pool(
+                            {k: merged[k] for k in ("provider","executeModel","providerLimits","limit") if k in merged})
+                if "dispatchProvider" in data:
+                    backend["dispatchProvider"] = providers.choice(data["dispatchProvider"])
+                if "dispatchModel" in data:
+                    backend["dispatchModel"] = providers.model(data["dispatchModel"])
                 limits = {key: data.get(key, self.cfg[key]) for key in LIMITS}
+                if "executePool" in data and "limit" not in data:
+                    limits["limit"] = sum(item["limit"] for item in backend["executePool"])
                 pause = data.get("pause", self.cfg["pause"])
                 automatic = data.get("autoReview", self.cfg.get("autoReview", True))
                 if "autoReview" in data:
                     require(origin == "local" and remote is None and batches.on_demand(self)
                             and isinstance(automatic, bool), "仅本机可以设置自动准备验收")
-                require(all(type(n) is int and 1 <= n <= 4 for n in limits.values())
-                        and isinstance(pause, bool), "并行数请设为 1 到 4 的整数")
+                require(all(type(n) is int and 1 <= n <= (16 if key == "limit" else 4)
+                            for key, n in limits.items()) and isinstance(pause, bool),
+                        "并行数请设为 1 到 4 的整数")
                 self.cfg = dict(limits, pause=pause, **backend)
                 if not automatic:
                     self.cfg["autoReview"] = False
@@ -525,7 +587,10 @@ class Board:
                             return {"id": j["id"]}
                 if "provider" in data:
                     require(remote is None and origin=="local" and kind!="manual", "仅本机可以指定执行 AI")
-                selected = providers.resolve(self.cfg, project, data.get("provider","")) if kind!="manual" else None
+                hint = data.get("provider","") if kind!="manual" else ""
+                selected = providers.resolve(self.cfg, project, hint) if kind!="manual" else None
+                pool_ids = {item["provider"] for item in providers.project_pool(self.cfg, project)}
+                direct = bool(hint and hint in pool_ids)
                 if selected and data.get("expectedProvider"):
                     require(data["expectedProvider"] == selected, "默认 AI 已变化，请核对后再次提交")
                 prefix = {"nexus": "N", "dev": "D", "work": "W", "manual": "T"}[kind]
@@ -555,10 +620,23 @@ class Board:
                     start = "paused"
                     j["resume"] = "inbox"
                 with attachments.save_batch(self.home, [], uploads, "原始需求") as saved:
+                    if kind != "manual" and not hint:
+                        selected = providers.default_entry(self.cfg, project, saved)["provider"]
                     if selected:
-                        providers.check_attachments(selected, saved)
+                        if hint:
+                            providers.check_attachments(selected, saved)
+                        elif providers.has_images(saved) and not providers.get(selected).IMAGES:
+                            selected = providers.default_entry(self.cfg, project, saved)["provider"]
+                    if selected:
+                        j["provider"] = selected
+                        j["model"] = providers.model_for(self.cfg, project, selected)
+                    if kind != "manual" and not direct:
+                        j["dispatchPending"] = True
+                        j["dispatchHint"] = hint
                     record(j, start, ("已从 Notion 接收" if remote else "需求已保存") +
-                           (" · "+providers.get(selected).NAME if selected and selected!=providers.DEFAULT else ""), attachments=saved)
+                           (" · "+providers.get(selected).NAME if selected and selected!=providers.DEFAULT else "") +
+                           (" · 已指定执行 AI" if direct else " · 等待调度 AI 分派" if kind != "manual" else ""),
+                           attachments=saved)
                 self.jobs[ident] = j
                 if kind == "nexus":
                     self.sync_requested = True
@@ -567,7 +645,7 @@ class Board:
             require(j and data.get("rev") == j["rev"])
             require(j["id"] not in self.purging, "正在清理这条需求")
             s = j["state"]
-            busy = j["id"] in self.running
+            busy = j["id"] in self.running or j["id"] in self.dispatching
             if action in ("folder", "worktree", "conversation"):
                 if action == "conversation":
                     tid = data.get("thread")
@@ -611,8 +689,9 @@ class Board:
                                question=j.get("question",""), summary=j.get("summary",""))
                 self.chat_retry.pop(j["id"],None)
                 record(j, s, old.NAME+" → "+target.NAME+" · 已换 AI，保留原任务和工作目录",
-                       provider=target.ID, conversation=None, priorConversations=prior, handoff=handoff,
-                       chatPending=[], chatError=False)
+                       provider=target.ID, model=providers.model_for(self.cfg, self.projects[j["project"]], target.ID),
+                       conversation=None, priorConversations=prior, handoff=handoff,
+                       chatPending=[], chatError=False, dispatchPending=False, dispatchHint="")
                 return {"id":j["id"],"provider":target.ID}
             if action in ("joinProject","projectProduct","updateProjectBase","redoProject","detachProject"):
                 require(j["kind"]=="dev" and origin=="local" and remote is None and not busy,"请在本机核对软件需求")
@@ -678,7 +757,10 @@ class Board:
                 target = STOPS[action]
                 if busy:
                     record(j, s, "已请求" + STOP_LABEL[target] + "，等待当前环节停止", stopRequested=target)
-                    self.running[j["id"]].set()
+                    if j["id"] in self.running:
+                        self.running[j["id"]].set()
+                    if j["id"] in self.dispatching:
+                        self.dispatching[j["id"]].set()
                 else:
                     self.finish_stop(j, target, origin=origin, operation=action)
                 return {}
@@ -900,6 +982,7 @@ class Board:
         self.check_work(j)
         provider = providers.for_job(j)
         options["provider"] = provider.ID
+        options["model"] = providers.model_for(self.cfg, self.projects[j["project"]], provider.ID, job=j)
         if j["kind"] == "dev":
             guides = [name for name in ("AGENTS.md", "AI_HANDOFF.md")
                       if not (self.work(j)/name).is_symlink() and (self.work(j)/name).is_file()]
@@ -970,7 +1053,8 @@ class Board:
             work = self.work(dict(j, generation=note["generation"]))
             provider = providers.for_job(j)
             require(provider == providers.for_job(entry) and hasattr(provider,"receipt"))
-            provider.receipt(work, entry, note, stop)
+            model = providers.model_for(self.cfg, self.projects[j["project"]], provider.ID, job=j)
+            provider.receipt(work, entry, note, stop, model=model)
         except Exception:
             failed = True
         finally:
@@ -985,20 +1069,29 @@ class Board:
                 j["chatError"] = failed
                 self.save(key, j)
 
-    def ai_available(self, j):
-        key = providers.for_job(j).ID
-        limit = self.cfg.get("providerLimits",{}).get(key, self.cfg["limit"])
+    def provider_load(self, key):
+        """Concurrent AI calls charged to one platform, including dispatchers."""
         running = [self.jobs[k] for k in self.running if self.jobs[k]["state"] in AI]
         running += [self.jobs[k] for k in self.chat_sync]
-        return sum(x.get("provider",providers.DEFAULT)==key for x in running) < limit
+        load = sum(x.get("provider", providers.DEFAULT) == key for x in running)
+        load += sum(providers.role(self.cfg, self.projects[self.jobs[k]["project"]], "dispatch")[0] == key
+                    for k in self.dispatching if k in self.jobs)
+        return load
+
+    def ai_available(self, j):
+        key = providers.for_job(j).ID
+        limit = providers.pool_limit(self.cfg, self.projects.get(j.get("project"), {}), key)
+        return self.provider_load(key) < limit
 
     def schedule_note(self):
         if not self.linked or self.cfg["pause"] or self.chat_sync:
             return
-        if sum(self.jobs[key]["state"] in AI for key in self.running) >= self.cfg["limit"]:
+        if sum(self.jobs[key]["state"] in AI for key in self.running) + len(self.dispatching) >= self.cfg["limit"]:
             return
         for key, j in self.jobs.items():
-            if (not j.get("chatPending") or not self.ai_available(j) or key in self.running or j["state"] in INACTIVE + ("inbox", "ready") or
+            if (not j.get("chatPending") or not self.ai_available(j) or key in self.running or
+                    key in self.dispatching or j.get("dispatchPending") or
+                    j["state"] in INACTIVE + ("inbox", "ready") or
                     j.get("stopRequested") or
                     time.monotonic() < self.chat_retry.get(key, 0)):
                 continue
@@ -1050,7 +1143,7 @@ class Board:
         packaging = sum(x["state"] == "packaging" for x in active)
         releasing = any(x["state"] == "releasing" for x in active)
         replacing = any(x["state"] in ("installing", "rollingback") for x in active)
-        ai = sum(x["state"] in AI for x in active) + len(self.chat_sync)
+        ai = sum(x["state"] in AI for x in active) + len(self.chat_sync) + len(self.dispatching)
         holds = self.main_waits()
         # Expanding the installed review retains its place. Never replace a
         # different review, and release the slot on pause or failure.
@@ -1060,7 +1153,7 @@ class Board:
         developing = [x for x in self.jobs.values() if x["id"] not in holds and not batches.parked(self, x)
                       and x["state"] in ("coding","verify","testing","packready","packaging")]
         order = {"rollback": -2, "release": -1, "staged": 0, "packready": 1, "verify": 2, "ready": 3, "inbox": 4}
-        waiting = [x for x in self.jobs.values() if x["state"] in QUEUE
+        waiting = [x for x in self.jobs.values() if x["state"] in QUEUE and not x.get("dispatchPending")
                    and x["id"] == batches.leader(x) and x["id"] not in self.running
                    and x["id"] not in holds and not batches.parked(self, x) and not workflow.gathering(self,x)]
         if any(x["state"] in ("verify","packready") for x in waiting):
@@ -1124,6 +1217,70 @@ class Board:
                                and not integration.related(j, x)) for x in developing):
                     return j, "coding"
 
+    def dispatchPending(self):
+        """Ask the dispatch AI to route each new requirement before it is scheduled."""
+        if self.cfg["pause"]:
+            return
+        active = [self.jobs[k] for k in self.running]
+        slots = self.cfg["limit"] - sum(x["state"] in AI for x in active) - len(self.chat_sync) - len(self.dispatching)
+        if slots <= 0:
+            return
+        pending = sorted((j for j in self.jobs.values() if j.get("dispatchPending") and j["state"] in ("inbox", "ready")
+                          and j["id"] not in self.running and j["id"] not in self.dispatching
+                          and j["id"] not in self.chat_sync and not j.get("stopRequested")
+                          and self.projects.get(j["project"], {}).get("kind") != "manual"
+                          and not batches.parked(self, j) and not self.dependency(j)
+                          and not workflow.gathering(self, j)),
+                         key=lambda j: (not j["priority"], j["created"], j["id"]))
+        for j in pending:
+            if slots <= 0:
+                break
+            key = providers.role(self.cfg, self.projects[j["project"]], "dispatch")[0]
+            limit = providers.pool_limit(self.cfg, {}, key)
+            if self.provider_load(key) >= limit:
+                continue
+            stop = self.dispatching[j["id"]] = threading.Event()
+            slots -= 1
+            threading.Thread(target=self.dispatch_job, args=(j, stop),
+                             name="dispatch-" + j["id"], daemon=True).start()
+
+    def dispatch_job(self, j, stop):
+        try:
+            if stop.is_set():
+                raise p.Stopped()
+            project = self.projects[j["project"]]
+            result = providers.dispatch(self.cfg, project, j, self.context(j["project"]),
+                                        j.get("attachments", []), stop=stop)
+            chosen = result["provider"]
+            with self.lock:
+                providers.check_attachments(chosen, j.get("attachments", []))
+                model = providers.model_for(self.cfg, project, chosen)
+                name, by = providers.get(chosen).NAME, providers.get(result["by"]).NAME
+                reason = result.get("reason", "")
+                message = f"{by} 调度分派 → {name}" + (f" · {reason}" if reason else "")
+                self.update(j, j["state"], message, provider=chosen, model=model,
+                            dispatchPending=False, dispatchHint="", dispatchBy=result["by"],
+                            dispatchByModel=result.get("byModel", ""), dispatchReason=reason, dispatchNote="")
+        except p.Stopped:
+            with self.lock:
+                if not j.get("stopRequested"):
+                    self.finish_stop(j, "paused")
+        except Exception as exc:
+            error = p.clean(str(exc)) or type(exc).__name__
+            with self.lock:
+                if not j.get("stopRequested"):
+                    # An unavailable or invalid decision must never block the queue.
+                    name = providers.get(providers.for_job(j).ID).NAME
+                    self.update(j, j["state"], f"调度 AI 未能分派，沿用默认执行 AI {name} · {error[:160]}",
+                                dispatchPending=False, dispatchHint="", dispatchBy="", dispatchByModel="",
+                                dispatchReason="", dispatchNote=error[-300:])
+        finally:
+            with self.lock:
+                if j.get("stopRequested"):
+                    self.finish_stop(j, j["stopRequested"])
+                self.dispatching.pop(j["id"], None)
+                self.wake.set()
+
     def loop(self):
         while True:
             with self.lock:
@@ -1141,6 +1298,7 @@ class Board:
                     continue
                 self.wake.clear()
                 self.schedule_note()
+                self.dispatchPending()
                 while chosen := self.select():
                     j, stage = chosen
                     stop = self.running[j["id"]] = threading.Event()

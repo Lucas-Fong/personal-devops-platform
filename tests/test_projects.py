@@ -95,7 +95,10 @@ class Projects(unittest.TestCase):
         return self.b.projects[key]["binding"]
 
     def add(self, key, text="原始需求", **opts):
-        return self.b.jobs[self.b.change(dict(action="add",text=text,project=key,**opts))["id"]]
+        j = self.b.jobs[self.b.change(dict(action="add",text=text,project=key,**opts))["id"]]
+        j["dispatchPending"] = False
+        self.b.save(j["id"], j)
+        return j
 
     def act(self, j, action, **opts):
         return self.b.change(dict(id=j["id"], rev=j["rev"], action=action, **opts))

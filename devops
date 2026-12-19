@@ -43,11 +43,11 @@ def ctl(*args):
 def start():
     if alive():
         return
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     # LaunchAgents may lose access to iCloud placeholders. Serve a private local snapshot.
     runtime = DATA/"runtime"
-    (runtime/"web").mkdir(parents=True, exist_ok=True)
-    (runtime/"providers").mkdir(exist_ok=True)
+    for folder in (DATA, runtime, runtime/"web", runtime/"providers"):
+        if not folder.exists():
+            folder.mkdir(parents=True, exist_ok=True)
     adapters = ["providers/__init__.py","providers/common.py",
                 *["providers/"+adapter.__name__.split(".")[-1]+".py" for adapter in providers.REGISTRY.values()]]
     for name in (*adapters,"server.py","board.py","review_batch.py","purge.py","beta_dmg.py","beta_release.py","attachments.py","projects.py","project_setup.py","workflow.py","notion_sync.py","codex_chat.py","pipeline.py","integration.py","runner_cache.py","release.py","installer.py","lifecycle.swift","web/app.js",
@@ -75,7 +75,7 @@ def main():
     ap.add_argument("action", choices=["start","status","stop","add","list","shots"],nargs="?",default="start")
     ap.add_argument("text", nargs="?")
     ap.add_argument("--project", help="项目名或项目 ID，add 默认 Nexus")
-    ap.add_argument("--ai", choices=tuple(providers.REGISTRY), help="为本条新需求指定 AI，省略时按项目和全局设置")
+    ap.add_argument("--ai", choices=tuple(providers.REGISTRY), help="为本条新需求建议执行 AI，最终由调度 AI 决定")
     ap.add_argument("--sha", help="验收截图对应的完整提交")
     ap.add_argument("--images", nargs="+", help="验收实拍图片，文件名作为切换标题")
     args=ap.parse_args()
@@ -83,8 +83,8 @@ def main():
         ap.error("--ai 仅用于 add")
     if args.action == "stop":
         status = request("/api/state") if alive() else {}
-        if (status.get("running") or status.get("distribution", {}).get("busy") or status.get("testingAI")
-                or status.get("chatSync") or status.get("onboarding",{}).get("busy")):
+        if (status.get("running") or status.get("dispatching") or status.get("distribution", {}).get("busy")
+                or status.get("testingAI") or status.get("chatSync") or status.get("onboarding",{}).get("busy")):
             sys.exit("请先等待正在执行的环节结束，或在工作台暂停任务")
         result=ctl("bootout",DOMAIN+"/"+LABEL)
         if result.returncode and alive():
@@ -132,10 +132,15 @@ def main():
         print(request("/api/change",{"action":"add",**({"provider":args.ai} if args.ai else {}),"project":selected or "nexus","text":text,
                                     "nonce":str(uuid.uuid4())},state["csrf"])["id"], URL)
     else:
+        dispatching = set(state.get("dispatching", []))
         for j in state["jobs"]:
             key=j.get("project", "nexus")
             if not selected or selected == key:
-                print(j["id"],projects[key],j["state"],j["title"],"·",j.get("provider","codex") if j["kind"]!="manual" else "手动")
+                mark = (" · 调度中" if j["id"] in dispatching else
+                        " · 待调度" if j.get("dispatchPending") and j["state"] in ("inbox", "ready") else "")
+                model = j.get("model", "")
+                print(j["id"],projects[key],j["state"],j["title"],"·",j.get("provider","codex") if j["kind"]!="manual" else "手动",
+                      ("· " + model if model and j["kind"]!="manual" else "") + mark)
         print(URL)
 
 

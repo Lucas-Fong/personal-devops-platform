@@ -329,7 +329,8 @@ DEVELOP = """请现在在当前工作目录直接修改代码，按步骤完整�
 
 
 def ask(work, data, *, plan=False, stop=None, project=None, title="", on_thread=None, thread_id=None, phase=None,
-        instructions=None, output=None, read_only=False, thread_rules=None, images=(), attachment_rules="", timeout=None, provider="codex", files=()):
+        instructions=None, output=None, read_only=False, thread_rules=None, images=(), attachment_rules="", timeout=None,
+        provider="codex", files=(), model=""):
     fmt = output or (PLAN if plan else RESULT)
     rules = instructions or RULES + (PLANNING if plan else DEVELOP)
     fields = {"request":"需求", "feedback":"补充", "title":"标题", "steps":"开发步骤", "checks":"验收步骤",
@@ -355,7 +356,7 @@ def ask(work, data, *, plan=False, stop=None, project=None, title="", on_thread=
                           policy=policy+"\n"+attachment_rules, fmt=fmt, readonly=plan or read_only,
                           stop=stop, project=project, title=title, on_thread=on_thread, thread_id=thread_id,
                           phase=phase or ("拆解" if plan else "执行"), images=images, files=files,
-                          timeout=timeout or (240 if plan else 1800))
+                          timeout=timeout or (240 if plan else 1800), model=providers.model(model))
     except (ValueError, FileNotFoundError) as err:
         raise Invalid(adapter.NAME+" 未返回结构化结果，请检查 CLI 登录和网络") from err
     if not isinstance(obj, dict) or set(obj) != set(fmt["properties"]):

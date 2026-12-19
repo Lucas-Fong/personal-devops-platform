@@ -32,7 +32,7 @@ class TaskControls(unittest.TestCase):
             project = b.change(dict(action="project", name=kind, kind=kind))["id"]
         key = b.change(dict(action="add", text="测试"+state, project=project))["id"]
         j = b.jobs[key]
-        b.update(j, state, "准备", **changes)
+        b.update(j, state, "准备", dispatchPending=False, **changes)
         b.sync_requested = False
         return j
 

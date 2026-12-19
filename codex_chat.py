@@ -104,7 +104,7 @@ class Client:
         self.send(method="initialized", params={})
 
     def run(self, project, work, title, instructions, text, fmt, plan, on_thread,
-            thread_id=None, receipt=None, images=()):
+            thread_id=None, receipt=None, images=(), model=""):
         self.initialize()
         # Only use the names to turn off inherited MCP servers for this isolated worker.
         names = self.call("config/read", cwd=str(work), includeLayers=False)["config"].get("mcp_servers") or {}
@@ -114,6 +114,8 @@ class Client:
         options = dict(cwd=str(work), runtimeWorkspaceRoots=roots, config=cfg,
                        developerInstructions=instructions, approvalPolicy="never",
                        sandbox="read-only" if plan else "workspace-write")
+        if model:
+            options["model"] = model
         forked_from = None
         if thread_id:
             if receipt:
@@ -162,9 +164,12 @@ class Client:
             inputs.extend({"type":"localImage", "path":path} for path in images)
         self.call("turn/start", threadId=tid, input=inputs,
                   outputSchema=fmt, runtimeWorkspaceRoots=roots, cwd=str(work),
-                  **({"effort":"low"} if receipt else {}))
+                  **({"effort":"low"} if receipt else {}),
+                  **({"model":model} if model else {}))
         if forked_from:
-            on_thread(tid, forked_from=forked_from)
+            on_thread(tid, forked_from=forked_from, **({"model":model} if model else {}))
+        elif model:
+            on_thread(tid, model=model)
         else:
             on_thread(tid)
         # On first persistence the rollout may not yet exist. The first message also starts with the title.
@@ -185,12 +190,12 @@ class Client:
 
 
 def converse(project, work, title, instructions, text, fmt, plan, stop, on_thread,
-             thread_id=None, receipt=None, images=()):
+             thread_id=None, receipt=None, images=(), model=""):
     if stop and stop.is_set():
         raise p.Stopped()
     with session(work, stop, 90 if receipt else 240 if plan else 1800, bool(receipt)) as client:
         return client.run(project, work, title, instructions, text, fmt, plan, on_thread,
-                          thread_id, receipt, images)
+                          thread_id, receipt, images, model)
 
 
 def check_deletion(client, ids, workdirs, legacy):

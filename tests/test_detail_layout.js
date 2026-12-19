@@ -425,8 +425,107 @@ test("AI 下拉框从接入模块生成，未安装或不支持已有图片时�
     assert.match(html,/value="missing" disabled>Missing · 未安装/);
     assert.doesNotMatch(html,/value="codex"/);
     const prefs=scope.providerSettings({provider:"example",providerLimits:{example:1}});
-    assert.match(prefs,/value="example" selected/);
-    assert.match(prefs,/data-limit="example"[^]*?value="1" selected/);
+    assert.match(prefs,/data-pool-on="example" checked/);
+    assert.match(prefs,/data-pool-limit="example"[^]*?value="1" selected/);
     assert.match(prefs,/data-ai="missing" disabled/);
   } finally { delete state.providers; }
+});
+
+test("调度设置包含调度 AI 与执行 AI 池，池内每个 AI 可配模型和并行数",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true,
+      models:[{id:"gpt-6.3-astra",name:"GPT-6.3-Astra"},{id:"gpt-6.2-sol",name:"GPT-6.2-Sol"}]},
+    {id:"codebuddy",name:"CodeBuddy",installed:true,images:false,
+      models:[{id:"hy4std",name:"hy4std"},{id:"exec-m",name:"exec-m"}]},
+    {id:"dsh",name:"DeepSeek Harness",installed:true,images:false,
+      models:[{id:"deepseek-flash",name:"deepseek-flash"},{id:"deepseek-v4-pro",name:"deepseek-v4-pro"}]}];
+  try {
+    const html=scope.providerSettings({provider:"codebuddy",executeModel:"exec-m",
+      dispatchProvider:"dsh",dispatchModel:"route-m",providerLimits:{codebuddy:1}});
+    ordered(html,"调度 AI",'id="dispatchAI"','id="dispatchModel"','value="route-m"',
+      "执行 AI 池",'data-pool-row="codex"','data-pool-row="codebuddy"','data-pool-row="dsh"');
+    assert.match(html,/id="dispatchAI"[^]*?value="dsh" selected/);
+    assert.match(html,/id="dispatchModel"[^]*?<option value=""[^>]*>CLI 默认<\/option>/);
+    assert.match(html,/id="dispatchModel"[^]*?<option value="deepseek-flash"/);
+    assert.match(html,/id="dispatchModel"[^]*?<option value="deepseek-v4-pro"/);
+    assert.match(html,/id="dispatchModel"[^]*?<option value="route-m" selected>route-m（当前配置）<\/option>/);
+    assert.match(html,/data-pool-row="codebuddy"[^]*?data-pool-on="codebuddy" checked/);
+    assert.match(html,/data-pool-model="codebuddy"[^]*?<option value="hy4std"/);
+    assert.match(html,/data-pool-model="codebuddy"[^]*?<option value="exec-m" selected>exec-m<\/option>/);
+    assert.match(html,/data-pool-limit="codebuddy"[^]*?value="1" selected/);
+    assert.doesNotMatch(html,/data-pool-row="codex"[^]*?data-pool-on="codex" checked/);
+    assert.match(html,/直接指定池内 AI/);
+    const full=scope.providerSettings({executePool:[
+      {provider:"codex",model:"codex-m",limit:2},{provider:"codebuddy",model:"",limit:3}],
+      dispatchProvider:"codebuddy"});
+    assert.match(full,/data-pool-row="codex"[^]*?data-pool-on="codex" checked[^]*?<option value="codex-m" selected>codex-m（当前配置）<\/option>[^]*?data-pool-limit="codex"[^]*?value="2" selected/);
+    assert.match(full,/data-pool-row="codebuddy"[^]*?data-pool-on="codebuddy" checked[^]*?<option value="" selected>CLI 默认<\/option>[^]*?data-pool-limit="codebuddy"[^]*?value="3" selected/);
+    assert.match(scope.modelOptions("codex","gpt-6.2-sol"),/<option value=""[^>]*>CLI 默认<\/option>[^]*?<option value="gpt-6.3-astra">GPT-6.3-Astra<\/option>[^]*?<option value="gpt-6.2-sol" selected>GPT-6.2-Sol<\/option>/);
+  } finally { delete state.providers; }
+});
+
+test("项目配置可覆盖调度 AI，并从全局执行池限定本项目子集与覆盖模型并行",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true,
+      models:[{id:"gpt-6.3-astra",name:"GPT-6.3-Astra"}]},
+    {id:"codebuddy",name:"CodeBuddy",installed:true,images:false,
+      models:[{id:"hy4std",name:"hy4std"}]},
+    {id:"dsh",name:"DeepSeek Harness",installed:true,images:false,
+      models:[{id:"deepseek-flash",name:"deepseek-flash"}]}];
+  state.settings={pause:false,executePool:[{provider:"codex",model:"exec-m",limit:1},
+    {provider:"codebuddy",model:"",limit:2}],dispatchProvider:"codebuddy",dispatchModel:"route-global"};
+  try {
+    const html=scope.projectAISelect("dsh","p-route",{executePool:[
+      {provider:"codebuddy",model:"proj-model",limit:2}]});
+    assert.match(html,/id="projectDispatchAI"[^]*?value="dsh" selected/);
+    assert.match(html,/id="projectDispatchModel"[^]*?<option value=""[^>]*>CLI 默认<\/option>/);
+    assert.match(html,/id="projectDispatchModel"[^]*?<option value="deepseek-flash"/);
+    assert.match(html,/id="projectDispatchModel"[^]*?<option value="p-route" selected>p-route（当前配置）<\/option>/);
+    assert.match(html,/data-project-pool="codex"(?![^>]*checked)/);
+    assert.match(html,/data-project-pool="codebuddy" checked/);
+    assert.match(html,/data-project-model="codebuddy"[^]*?<option value="proj-model" selected>proj-model（当前配置）<\/option>/);
+    assert.match(html,/data-project-limit="codebuddy"[^]*?value="2" selected/);
+    assert.match(html,/data-project-model="codex"[^]*?<option value="" selected>跟随全局 · exec-m<\/option>/);
+    const inherited=scope.projectAISelect("","",null);
+    assert.match(inherited,/id="projectDispatchAI"[^]*?value="" selected>跟随全局 · CodeBuddy/);
+    assert.match(inherited,/id="projectDispatchModel"[^]*?<option value="" selected>跟随全局 · route-global<\/option>/);
+    assert.match(inherited,/data-project-pool="codex"(?![^>]*checked)/);
+    assert.match(inherited,/data-project-pool="codebuddy"(?![^>]*checked)/);
+    const globalOnly=scope.projectAISelect("dsh","route-m",null,true);
+    assert.match(globalOnly,/执行 AI 跟随全局执行池/);
+    assert.doesNotMatch(globalOnly,/data-project-pool/);
+  } finally { delete state.providers; state.settings={pause:false}; }
+});
+
+test("待分派任务说明调度与执行分工，已分派展示调度来源",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true},
+    {id:"codebuddy",name:"CodeBuddy",installed:true,images:false}];
+  state.settings={pause:false,provider:"codex",dispatchProvider:"codebuddy"};
+  try {
+    const pending=render({state:"inbox",dispatchPending:true,provider:"codex"});
+    assert.match(pending,/调度 AI · CodeBuddy · 等待分派执行 AI/);
+    assert.match(pending,/待分派/);
+    assert.match(pending,/等待调度 AI 分派执行 AI/);
+    state.dispatching=["N-003"];
+    const routing=render({state:"inbox",dispatchPending:true,provider:"codex"});
+    assert.match(routing,/分派中/);
+    assert.match(routing,/调度 AI 正在决定执行 AI/);
+    state.dispatching=[];
+    const routed=render({state:"inbox",provider:"codex",model:"exec-m",
+      dispatchBy:"codebuddy",dispatchReason:"适合代码修改"});
+    assert.match(routed,/执行 AI · Codex · exec-m · 由 CodeBuddy 分派 · 适合代码修改/);
+  } finally { delete state.dispatching; delete state.providers; state.settings={pause:false}; }
+});
+
+test("默认模型可单独保留，切换后不会误用上一模型的连接测试结果",()=>{
+  state.providers=[{id:"codebuddy",name:"CodeBuddy",installed:true,models:[{id:"a"},{id:"b"}]},
+    {id:"dsh",name:"DeepSeek Harness",installed:true,models:[{id:"flash"},{id:"pro"}]}];
+  state.probes={dsh:{model:"flash",ok:true,message:"连接测试通过"}};
+  try {
+    const settings={executePool:[{provider:"codebuddy",model:"b",limit:1}],providerModels:{dsh:"pro"}};
+    const html=scope.providerSettings(settings);
+    assert.match(html,/data-pool-model="dsh"[^]*?value="pro" selected/);
+    assert.doesNotMatch(html,/data-pool-on="dsh" checked|连接测试通过/);
+    assert.equal(scope.modelStatus(state.providers[1],"flash",false),"连接测试通过");
+    assert.equal(scope.modelStatus(state.providers[1],"pro",false),"此模型未测试");
+    assert.equal(scope.modelStatus(state.providers[1],"pro",true),"正在测试…");
+  } finally {delete state.providers; delete state.probes;}
 });

@@ -1,5 +1,8 @@
 """CodeBuddy Code CLI, scoped to native file tools in one checked task directory."""
 import json
+import re
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 import uuid
@@ -11,7 +14,25 @@ ID, NAME, EXE = "codebuddy", "CodeBuddy", "codebuddy"
 IMAGES, CHAT_LINK = False, False
 
 
-def run(*, work, text, rules, fmt, readonly, stop, on_thread, thread_id, phase, files, timeout, **kwargs):
+def models():
+    """Model IDs advertised by the installed CodeBuddy CLI; cached by providers.models."""
+    exe = shutil.which(EXE, path=p.PATH)
+    if not exe:
+        return []
+    try:
+        with tempfile.TemporaryDirectory(prefix="devops-codebuddy-models-") as work:
+            done = subprocess.run([exe, "--help"], cwd=work, capture_output=True, text=True,
+                                  timeout=5, env=p.ENV, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    match = re.search(r"Currently supported:\s*\(([^)]*)\)", done.stdout or "")
+    if not match:
+        return []
+    return [(name, name) for name in (part.strip() for part in match.group(1).split(",")) if name]
+
+
+def run(*, work, text, rules, fmt, readonly, stop, on_thread, thread_id, phase, files, timeout,
+        model="", **kwargs):
     sid = str(uuid.UUID(thread_id)) if thread_id else str(uuid.uuid4())
     tools = "Read,Glob,Grep" + ("" if readonly else ",Edit,Write")
     restrictions = ("Bash,PowerShell,Agent,Task,Skill,WebFetch,WebSearch,SendMessage,"
@@ -25,6 +46,8 @@ def run(*, work, text, rules, fmt, readonly, stop, on_thread, thread_id, phase, 
             "--strict-mcp-config", "--setting-sources", "user", "--settings", json.dumps(settings),
             "--permission-mode", "dontAsk" if readonly else "acceptEdits", "--tools", tools, "--allowedTools", *tools.split(","),
             "--disallowedTools", *restrictions.split(","), "--max-turns", "80"]
+    if model:
+        args += ["--model", model]
     if not on_thread:
         args.append("--no-session-persistence")
     response = None
@@ -38,7 +61,7 @@ def run(*, work, text, rules, fmt, readonly, stop, on_thread, thread_id, phase, 
             if row.get("session_id") != sid:
                 raise p.Invalid("CodeBuddy 返回的会话与需求不符")
             if on_thread and not remembered:
-                on_thread(sid, model=row.get("model",""))
+                on_thread(sid, model=row.get("model","") or model)
                 remembered = True
             if row["type"] == "result":
                 response = row.get("structured_output") or row.get("result")
