@@ -286,6 +286,8 @@ let state,
   timer,
   draftKey = "nexus-draft",
   lastDialog = "";
+let hist = null,
+  histSeq = 0;
 const kinds = {nexus: "Nexus", dev: "软件开发", work: "AI 协作", manual: "手动跟进"};
 const policies = {
   nexus: "开发和测试可并行。准备验收时会重启本机 Nexus。你确认通过后才会复测并合并 main。",
@@ -383,6 +385,7 @@ function renderProject() {
       (p.options?.joint?"可联合验收。":"单独验收。")+deliveryCopy(p.options?.delivery) : policies[k]+" "+deliveryCopy(p.options?.delivery);
   $("prompt").placeholder = k === "manual" ? "记录要跟进的事，可添加附件…" : k === "work" ? "写下任务目标和交付要求，可拖入参考资料…" : "想加什么功能，或修复什么问题？可拖入文件或粘贴截图。";
   const status = state.notion?.[p.id] || {};
+  if ($("historyButton")) $("historyButton").hidden = !p.repo;
   $("notion").hidden = !p.binding && !p.setup;
   $("notion").classList.toggle("warn", !!status.error);
   $("notion").textContent = !online ? (p.binding ? "Notion 已断开" : "连接 Notion") : "Notion · " +
@@ -1313,6 +1316,184 @@ function renderJobs() {
         "</div>");
   updateTimers();
 }
+function historyDiff(text) {
+  const lines = String(text || "").split("\n");
+  return '<pre class="history-diff">' + lines.map(line => {
+    let cls = "";
+    if (line.startsWith("+") && !line.startsWith("+++")) cls = "add";
+    else if (line.startsWith("-") && !line.startsWith("---")) cls = "del";
+    else if (line.startsWith("@@")) cls = "hunk";
+    return cls ? '<span class="' + cls + '">' + esc(line) + "</span>" : esc(line);
+  }).join("\n") + "</pre>";
+}
+function historyVersionButtons(item) {
+  if (!item || !item.source || !item.sha) return "";
+  const label = (item.short || item.sha.slice(0, 8)) + " · " + (item.subject || item.title || "");
+  const attrs = ' data-source="' + esc(item.source) + '" data-sha="' + esc(item.sha) + '" data-label="' + esc(label) + '"';
+  return '<button type="button" class="btn flat" data-hist="from"' + attrs + ">选为版本 A</button>" +
+    '<button type="button" class="btn flat" data-hist="to"' + attrs + ">选为版本 B</button>";
+}
+function historyFileHTML(file) {
+  if (!file) return "";
+  if (file.loading) return '<section class="history-panel"><h3>历史文件</h3><p class="small">正在读取历史文件…</p></section>';
+  if (file.error) return '<section class="history-panel"><h3>历史文件</h3><div class="notice error">' + esc(file.error) + "</div></section>";
+  const d = file.data || {};
+  const meta = '<div class="small history-meta"><code>' + esc(d.path || "") + "</code> · " + esc(d.source || "") +
+    " @ " + esc((d.sha || "").slice(0, 8)) + (d.size ? " · " + esc(d.size) + " 字节" : "") + "</div>";
+  const body = !d.exists ? '<p class="small">' + esc(d.message || "该提交中不存在此文件") + "</p>" :
+    d.binary || d.truncated ? '<p class="small">' + esc(d.message || "") + "</p>" :
+    d.content ? '<pre class="history-file-view">' + esc(d.content) + "</pre>" : '<p class="small">（空文件）</p>';
+  return '<section class="history-panel"><h3>历史文件</h3>' + meta + body + "</section>";
+}
+function historyCompareHTML(h) {
+  const c = h && h.compare;
+  if (!c) return "";
+  if (c.loading) return '<section class="history-panel"><h3>版本对比</h3><p class="small">正在对比历史版本…</p></section>';
+  if (c.error) return '<section class="history-panel"><h3>版本对比</h3><div class="notice error">' + esc(c.error) + "</div></section>";
+  const d = c.data || {};
+  const meta = d.path ? '<div class="small history-meta"><code>' + esc(d.path) + "</code> · " + esc(d.message || "") +
+    (d.added || d.removed ? " · +" + d.added + " -" + d.removed : "") + "</div>" : "";
+  return '<section class="history-panel"><h3>版本对比</h3>' + meta +
+    (d.binary || d.identical || !d.diff
+      ? '<p class="small">' + esc(d.message || "没有可显示的文本差异") + "</p>"
+      : historyDiff(d.diff)) +
+    (d.truncated && d.diff ? '<p class="small">差异较长，仅显示截断后的内容。</p>' : "") + "</section>";
+}
+function historyResultsHTML(data, h) {
+  const commits = data.commits || [], tasks = data.tasks || [];
+  const fromLabel = h && h.from ? h.from.label : "未选择";
+  const toLabel = h && h.to ? h.to.label : "未选择";
+  const comparePath = (h && (h.comparePath || h.path)) || "";
+  let html = "";
+  if (data.message) html += '<div class="notice small">' + esc(data.message) + "</div>";
+  html += '<div class="history-versions"><div class="small">版本 A：<b>' + esc(fromLabel) + "</b></div>" +
+    '<div class="small">版本 B：<b>' + esc(toLabel) + "</b></div>" +
+    '<div class="row history-compare-row"><input id="historyComparePath" class="field" maxlength="400" placeholder="要对比的文件路径，如 web/app.js" value="' +
+    esc(comparePath) + '"><button type="button" class="btn primary" data-hist="compare">对比所选版本</button></div></div>';
+  html += '<section class="history-section"><h3>历史提交 <small>' + esc(data.total ? data.total.commits : commits.length) + " 条</small></h3>";
+  if (!commits.length) html += '<p class="small">没有匹配的历史提交。</p>';
+  html += commits.map(c => {
+    const refs = (c.refs || []).map(r => '<span class="tag">' + esc(r.name) + "</span>").join(" ");
+    const task = c.task ? ' · 需求 ' + esc(c.task.id) + " " + esc(c.task.title || "") : "";
+    const files = (c.files || []).slice(0, 30);
+    return '<article class="history-card"><div class="row"><b class="mono">' + esc(c.short || (c.sha || "").slice(0, 8)) +
+      "</b><strong>" + esc(c.subject || "") + '</strong></div><div class="small history-meta">' +
+      esc(c.author || "") + (c.date ? " · " + esc(c.date) : "") + (refs ? " · " + refs : "") + task + "</div>" +
+      (files.length
+        ? '<div class="history-files">' + files.map(f => '<button type="button" class="history-file" data-hist="file" data-source="' +
+            esc(c.source || "project") + '" data-sha="' + esc(c.sha || "") + '" data-path="' + esc(f) + '">' + esc(f) + "</button>").join("") +
+          (c.filesTruncated || (c.files || []).length > 30 ? '<span class="small">仅显示前 30 个文件</span>' : "") + "</div>"
+        : '<p class="small">未列出改动文件</p>') +
+      '<div class="actions">' + historyVersionButtons(c) + "</div></article>";
+  }).join("");
+  html += "</section>";
+  html += '<section class="history-section"><h3>历史需求 <small>' + esc(data.total ? data.total.tasks : tasks.length) + " 条</small></h3>";
+  if (!tasks.length) html += '<p class="small">没有匹配的工作台历史需求。</p>';
+  html += tasks.map(t => {
+    const refs = t.branch ? '<span class="tag">' + esc(t.branch) + "</span>" : "";
+    const item = t.available ? {source: t.source, sha: t.sha, short: t.short, title: t.title} : null;
+    const files = (t.files || []).slice(0, 30);
+    const fileList = files.length
+      ? '<div class="history-files">' + (item
+          ? files.map(f => '<button type="button" class="history-file" data-hist="file" data-source="' + esc(t.source) +
+              '" data-sha="' + esc(t.sha) + '" data-path="' + esc(f) + '">' + esc(f) + "</button>").join("")
+          : files.map(f => '<span class="mono">' + esc(f) + "</span>").join("")) + "</div>"
+      : "";
+    return '<article class="history-card"><div class="row"><b class="mono">' + esc(t.id || "") + "</b><strong>" +
+      esc(t.title || "") + '</strong></div><div class="small history-meta">' + esc(t.state || "") +
+      (refs ? " · " + refs : "") + (t.sha ? " · " + esc((t.short || t.sha).slice(0, 12)) : "") + "</div>" +
+      (t.note ? '<div class="notice amber small">' + esc(t.note) + "</div>" : "") + fileList +
+      (item ? '<div class="actions">' + historyVersionButtons(item) + "</div>" : "") + "</article>";
+  }).join("");
+  html += "</section>";
+  return html;
+}
+function historyHTML(h) {
+  const form = '<form id="historyForm" class="history-search">' +
+    '<label class="stack">关键词<input id="historyQ" class="field" maxlength="240" placeholder="关键词、需求编号或提交号" value="' + esc(h.query || "") + '"></label>' +
+    '<label class="stack">文件路径<input id="historyPath" class="field" maxlength="400" placeholder="如 web/app.js" value="' + esc(h.path || "") + '"></label>' +
+    '<label class="stack">分支或标签<input id="historyRef" class="field" maxlength="120" placeholder="如 main 或 fix/..." value="' + esc(h.ref || "") + '"></label>' +
+    '<div class="actions"><button type="submit" class="btn primary" data-hist="search">查询</button></div></form>';
+  let body = "";
+  if (h.loading) body = '<p class="small">正在读取历史代码…</p>';
+  else if (h.error) body = '<div class="notice error">' + esc(h.error) + '</div><div class="actions"><button type="button" class="btn" data-hist="retry">重试</button></div>';
+  else if (h.data) body = historyResultsHTML(h.data, h);
+  return '<p class="small note-text">只读查询当前项目绑定的 Git 仓库与工作台历史需求，不会切换分支、修改仓库或影响运行中的任务。</p>' +
+    form + '<div id="historyResults">' + body + "</div>" + historyFileHTML(h.file) + historyCompareHTML(h);
+}
+function renderHistory() {
+  const d = $("history");
+  if (!d || !hist) return;
+  const body = d.querySelector("#history-body") || d.querySelector(".dialog-body");
+  if (body) body.innerHTML = historyHTML(hist);
+}
+async function historyFetch(url) {
+  const res = await fetch(url, {headers: {"X-Nexus": "board"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
+  let data = {};
+  try { data = await res.json(); } catch {}
+  if (!res.ok) throw Error(data.error || "历史代码读取未完成");
+  return data;
+}
+async function historySearch() {
+  if (!hist) return;
+  const target = hist, seq = ++histSeq;
+  target.loading = true; target.error = ""; target.data = null; target.file = null; target.compare = null;
+  renderHistory();
+  try {
+    const qs = new URLSearchParams({project: target.project, q: target.query || "", path: target.path || "", ref: target.ref || "", limit: "30"});
+    const data = await historyFetch("/api/history/search?" + qs.toString());
+    if (hist !== target || seq !== histSeq) return;
+    target.data = data; target.loading = false; renderHistory();
+  } catch (e) {
+    if (hist !== target || seq !== histSeq) return;
+    target.loading = false; target.error = e.message || "历史代码查询未完成"; renderHistory();
+  }
+}
+async function historyViewFile(source, sha, path) {
+  if (!hist) return;
+  const target = hist;
+  target.file = {loading: true, source, sha, path};
+  renderHistory();
+  try {
+    const qs = new URLSearchParams({project: target.project, source: source || "project", sha: sha || "", path: path || ""});
+    const data = await historyFetch("/api/history/file?" + qs.toString());
+    if (hist !== target) return;
+    target.file = {loading: false, data}; renderHistory();
+  } catch (e) {
+    if (hist !== target) return;
+    target.file = {loading: false, error: e.message || "历史文件读取未完成", source, sha, path}; renderHistory();
+  }
+}
+async function historyCompare() {
+  if (!hist) return;
+  const target = hist;
+  const input = $("historyComparePath");
+  if (input) target.comparePath = input.value;
+  const path = (target.comparePath || "").trim();
+  if (!target.from || !target.to) { toast("请先选择版本 A 和版本 B"); return; }
+  if (!path) { toast("请填写要对比的文件路径"); return; }
+  target.compare = {loading: true}; renderHistory();
+  try {
+    const qs = new URLSearchParams({project: target.project, fromSource: target.from.source, from: target.from.sha,
+      toSource: target.to.source, to: target.to.sha, path});
+    const data = await historyFetch("/api/history/compare?" + qs.toString());
+    if (hist !== target) return;
+    target.compare = {loading: false, data}; renderHistory();
+  } catch (e) {
+    if (hist !== target) return;
+    target.compare = {loading: false, error: e.message || "版本对比未完成"}; renderHistory();
+  }
+}
+function historyOpen() {
+  const p = currentProject();
+  if (!p.repo) { toast("当前项目未绑定 Git 仓库"); return; }
+  hist = {project: p.id, query: "", path: "", ref: "", data: null, loading: false, error: "",
+    from: null, to: null, comparePath: "", file: null, compare: null};
+  const d = $("history");
+  if (!d) return;
+  if (!d.open) d.showModal();
+  historySearch();
+}
 function prefs() {
   let d = $("prefs"),
     s = state.settings;
@@ -2158,6 +2339,9 @@ document.addEventListener("click", async (e) => {
     case "notion":
       notionDialog();
       break;
+    case "history":
+      historyOpen();
+      break;
     case "saveProfile": {
       const result = await post("project", {project:selected,
         dispatchProvider:$("projectDispatchAI")?.value || "",
@@ -2469,6 +2653,39 @@ document.addEventListener("click", async (e) => {
   }
 });
 $("search").addEventListener("input", renderJobs);
+$("history").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!hist) return;
+  hist.query = $("historyQ")?.value || "";
+  hist.path = $("historyPath")?.value || "";
+  hist.ref = $("historyRef")?.value || "";
+  historySearch();
+});
+$("history").addEventListener("input", (e) => {
+  if (!hist) return;
+  if (e.target.id === "historyQ") hist.query = e.target.value;
+  else if (e.target.id === "historyPath") hist.path = e.target.value;
+  else if (e.target.id === "historyRef") hist.ref = e.target.value;
+  else if (e.target.id === "historyComparePath") hist.comparePath = e.target.value;
+});
+$("history").addEventListener("click", (e) => {
+  const el = e.target.closest("button[data-hist]");
+  if (!el || !hist) return;
+  const op = el.dataset.hist;
+  if (op === "search") return;
+  if (op === "from" || op === "to") {
+    hist[op] = {source: el.dataset.source || "project", sha: el.dataset.sha || "", label: el.dataset.label || ""};
+    if (!hist.comparePath && hist.path) hist.comparePath = hist.path;
+    renderHistory();
+  } else if (op === "file") {
+    historyViewFile(el.dataset.source || "project", el.dataset.sha || "", el.dataset.path || "");
+  } else if (op === "compare") {
+    historyCompare();
+  } else if (op === "retry") {
+    historySearch();
+  }
+});
+$("history").addEventListener("close", () => { hist = null; });
 $("detail").addEventListener("close", () => {
   current = "";
   lastDialog = "";

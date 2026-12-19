@@ -86,6 +86,7 @@
         <p id="localNote" class="small"></p>
         <div class="row project-tools">
           <button class="btn flat" data-do="editProject"><i data-icon="sliders"></i>项目配置</button>
+          <button class="btn flat" id="historyButton" data-do="history"><i data-icon="git"></i>历史代码</button>
           <span class="spacer"></span>
           <button class="btn flat" id="notion" data-do="notion">连接 Notion</button>
         </div>
@@ -122,6 +123,14 @@
     <dialog id="setupDialog" aria-labelledby="setupTitle"></dialog>
     <dialog id="prefs" aria-labelledby="pref-title"></dialog>
     <dialog id="detail" aria-labelledby="task-title"></dialog>
+    <dialog id="history" aria-labelledby="history-title">
+      <div class="row dialog-head">
+        <h2 id="history-title">历史代码</h2>
+        <span class="spacer"></span>
+        <button type="button" class="iconbtn" data-do="close" aria-label="关闭" data-icon="close"></button>
+      </div>
+      <div class="dialog-body" id="history-body"></div>
+    </dialog>
     <dialog id="image-viewer" aria-label="附件预览">
       <div class="row dialog-head"><strong></strong><span class="spacer"></span>
         <button type="button" data-close-image class="iconbtn" aria-label="关闭预览" data-icon="close"></button>

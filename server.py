@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 from board import Board
 import attachments
@@ -89,6 +89,24 @@ class Handler(BaseHTTPRequestHandler):
                 if job.get("kind") == "nexus" and (shots := attachments.review_files(self.server.board.home, job)):
                     job["reviewShots"] = shots
             return self.send({**view, "csrf":self.server.secret, "demo":self.server.demo})
+        if path.startswith("/api/history/"):
+            if self.headers.get("X-Nexus") != "board":
+                return self.send({}, 403)
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "", keep_blank_values=True)
+            one = lambda key, default="": query.get(key, [default])[0]
+            try:
+                board = self.server.board
+                if path == "/api/history/search":
+                    return self.send(board.history_search(one("project"), one("q"), one("path"), one("ref"), one("limit", "30")))
+                if path == "/api/history/file":
+                    return self.send(board.history_file(one("project"), one("source", "project"), one("sha"), one("path")))
+                if path == "/api/history/compare":
+                    return self.send(board.history_compare(
+                        one("project"), one("fromSource", "project"), one("from"),
+                        one("toSource", "project"), one("to"), one("path")))
+            except (p.Invalid, ValueError, TypeError, OSError) as exc:
+                return self.send({"error": p.clean(str(exc))[:650]}, 400)
+            return self.send({}, 404)
         return self.send({},404)
 
     def do_POST(self):

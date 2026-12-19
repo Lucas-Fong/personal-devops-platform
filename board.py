@@ -24,6 +24,7 @@ import projects as profiles
 import project_setup as setup
 import workflow
 import providers
+import history
 
 AI = ("planning", "coding")
 LIMITS = {"limit": 2, "testLimit": 2, "packLimit": 2}
@@ -318,6 +319,15 @@ class Board:
         if project.get("binding", {}).get("enabled") and project.get("knowledge"):
             data["Notion项目资料（同项以此为准）"] = project["knowledge"]
         return data
+
+    def history_search(self, project, query="", path="", ref="", limit=30):
+        return history.search(self, project, query=query, path=path, ref=ref, limit=limit)
+
+    def history_file(self, project, source, sha, path):
+        return history.file(self, project, source, sha, path)
+
+    def history_compare(self, project, from_source, from_sha, to_source, to_sha, path):
+        return history.compare(self, project, from_source, from_sha, to_source, to_sha, path)
 
     def view(self):
         # Reading installed model catalogs may start a CLI. Keep the job lock free.
@@ -1001,6 +1011,13 @@ class Board:
             data = dict(data, attachments=manifest)
             options.update(images=images, attachment_rules=attachments.RULE,
                            files=[attachments.path_for(self.home,a) for a in j["attachments"]])
+        if j.get("kind") in ("dev", "nexus") and j.get("project") in self.projects:
+            try:
+                references = history.ai_context(self, j["project"], j)
+            except (p.Invalid, OSError, ValueError, TypeError, KeyError):
+                references = {}
+            if references:
+                data = dict(data, 历史代码参考=references)
         if not self.linked and provider.ID==providers.DEFAULT:
             return p.ask(self.work(j), data, plan=plan, stop=stop, **options)
         phase = "拆解" if plan else ("合并冲突" if j.get("conflicts") else "返修" if j.get("diagnostic") or j["rounds"] else

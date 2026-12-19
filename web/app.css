@@ -1801,3 +1801,40 @@ dialog #toast {
   .ai-role, .ai-project { grid-template-columns:1fr; }
   .ai-pool-row { grid-template-columns:minmax(0,1fr) 82px; }
 }
+
+/* Read-only historical code lookup and version comparison. */
+#history { width: min(900px, 96%); overflow: auto; }
+#history .dialog-body { padding-bottom: 24px; }
+.history-search { display: grid; grid-template-columns: 1.2fr 1fr .8fr auto; gap: 10px; align-items: end; margin: 12px 0 16px; }
+.history-search label.stack { display: grid; gap: 4px; margin: 0; font-size: 12px; color: var(--muted); }
+.history-search input.field { width: 100%; margin: 0; }
+.history-search .actions { margin: 0; }
+.history-versions { display: grid; gap: 6px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); margin: 12px 0 16px; }
+.history-compare-row { align-items: center; }
+.history-compare-row input.field { flex: 1; min-width: 0; margin: 0; }
+.history-section { margin-top: 18px; }
+.history-section h3 small { font-weight: 400; color: var(--muted); }
+.history-card { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.history-card .row { flex-wrap: wrap; gap: 4px 9px; }
+.history-card strong { min-width: 0; overflow-wrap: anywhere; font-weight: 560; }
+.history-meta { margin-top: 4px; line-height: 1.55; overflow-wrap: anywhere; }
+.history-meta .tag { margin-right: 2px; }
+.history-files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.history-file { font: 12px/1.5 var(--mono); color: var(--green); background: var(--mint); border: 1px solid transparent; border-radius: 7px; padding: 3px 7px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.history-file:hover { border-color: var(--green); background: var(--paper); }
+.history-card .actions { margin-top: 8px; }
+.history-card .actions .btn { padding: 5px 9px; font-size: 12px; }
+.history-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.history-panel h3 { margin-bottom: 6px; }
+.history-file-view { white-space: pre; overflow: auto; max-height: 26em; }
+.history-diff { white-space: pre; overflow: auto; max-height: 30em; }
+.history-diff .add { display: block; color: var(--green); background: var(--mint); }
+.history-diff .del { display: block; color: var(--red); background: var(--bad); }
+.history-diff .hunk { display: block; color: var(--blue); background: var(--sky); }
+@media (max-width: 640px) {
+  #history { width: 100%; border-radius: 0; }
+  .history-search { grid-template-columns: 1fr; }
+  .history-compare-row { flex-wrap: wrap; }
+  .history-compare-row input.field { flex-basis: 100%; }
+  .history-file-view { white-space: pre-wrap; }
+}
