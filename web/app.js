@@ -540,7 +540,7 @@ function taskPhase(j) {
   if (j.mergeQueue && j.state==="releasing") return "合并复测中";
   if (j.needsRecheck && j.state==="review") return "待复核";
   if (j.mergeQueue && j.state==="done" && j.deliveredSHA) return "已合并";
-  if (j.conflicts?.length && j.state==="coding") return "解决冲突中";
+  if (j.mergeQueue && j.conflicts?.length && j.state==="coding") return "解决冲突中";
   if (j.dispatchPending && has(j.state,"inbox ready"))
     return (state.dispatching||[]).includes(j.id) ? "分派中" : "待分派";
   if (j.kind==="dev" && j.dependsOn && j.state==="packready") return "等待合入";
