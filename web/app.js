@@ -151,6 +151,41 @@ function handoffPanel(j) {
     '<p class="small">保持当前状态。暂停或报错的任务更换后，点「继续执行」或「重试当前环节」。待验收任务在打回后使用新 AI。</p>'+
     '<div class="actions">'+btn("switchProvider","确认更换","primary")+btn("cancelProvider","取消")+'</div></section>';
 }
+function providerOf(key) {
+  return (state?.providers||[]).find(p=>p.id===(key||"codex")) || null;
+}
+function currentModelId(j) {
+  const p=providerOf(j.provider||"codex");
+  return j.model || p?.defaultModel || "";
+}
+function modelName(key, value) {
+  const p=providerOf(key), id=value || p?.defaultModel || "default";
+  const found=(p?.models||[]).find(m=>m.id===id);
+  if (found) return found.name;
+  return id===(p?.defaultModel||"default") ? "默认模型" : id;
+}
+function modelLabel(j) {
+  const key=j.provider||"codex";
+  if (j.model) return modelName(key,j.model);
+  if (j.conversation?.model) return j.conversation.model;
+  return modelName(key,currentModelId(j));
+}
+function modelHistory(j) {
+  if (!j.modelHistory?.length) return "";
+  return '<details class="model-history"><summary>模型切换记录 · '+j.modelHistory.length+' 次</summary>'+
+    j.modelHistory.slice().reverse().map(x=>'<div class="small">'+time(x.at)+' · '+
+      esc(x.fromName||x.fromModel||"默认模型")+' → '+esc(x.toName||x.toModel||"默认模型")+
+      (x.stage?' · 原状态 '+esc(x.stage):'')+'</div>').join("")+'</details>';
+}
+function modelPanel(j) {
+  const key=j.provider||"codex", current=currentModelId(j), rows=providerOf(key)?.models || [];
+  const options=modelOptions(key,current);
+  return '<section class="notice ai-transfer"><h3>切换模型</h3><p>当前为 '+esc(aiName(key))+' · '+esc(modelName(key,current))+
+    '。只影响本条需求，原需求、反馈、计划、验收条件和代码保留；原会话保留，新模型会建立新会话继续。失败时不会自动切换到其他模型或 AI。</p>'+
+    '<label class="stack">模型<select id="handoffModel">'+options+'</select></label>'+
+    '<p class="small">运行中的需求请先暂停，等待当前环节结束后再切换。切换后点「继续执行」或「重试当前环节」。</p>'+
+    '<div class="actions">'+btn("switchModel","确认切换","primary")+btn("cancelModel","取消")+'</div></section>';
+}
 const paths = {
   tick: "M4 12l5 5L20 6",
   clip: "M20.5 11.5 11 21a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7L8.5 18a2 2 0 1 1-2.8-2.8l9-9",
@@ -640,7 +675,7 @@ async function post(action, extra = {}, job = null, batch = null) {
         message.textContent = e.message;
         message.scrollIntoView({ block: "nearest" });
       } else toast(e.message);
-    } else if (action==="switchProvider"||action==="add") toast(e.message);
+    } else if (action==="switchProvider"||action==="switchModel"||action==="add") toast(e.message);
     else toast(explainFailure(e.message).title);
     return false;
   } finally {
@@ -2045,8 +2080,10 @@ function renderDetail(force = false) {
   if (!j.stopRequested && !j.committing && !has(s, "done published archived cancelled")) {
     if (!has(s, "paused shelved")) taskActions += btn("pause", grouped ? "暂停整批" : "暂停任务", "", "pause");
     if (!manual && !grouped && !j.batch && !j.buildReview && !j.accepted && !j.releaseSHA &&
-        has(s,"inbox ready paused shelved waiting error review") && !state.running.includes(j.id) && !state.chatSync?.includes(j.id))
+        has(s,"inbox ready paused shelved waiting error review") && !state.running.includes(j.id) && !state.chatSync?.includes(j.id)) {
+      if (!j.dispatchPending) taskActions+=btn("prepareModel","切换模型","","cpu");
       taskActions+=btn("prepareProvider","更换 AI","","code");
+    }
     if (canSplit) taskActions += btn("splitReview", "拆分验收", "", "git");
     if (!grouped && s !== "shelved") taskActions += btn("shelve", "搁置（挂起）", "", "shelve");
     if (!grouped) taskActions += btn("cancelTask", "取消需求", "danger");
@@ -2064,7 +2101,7 @@ function renderDetail(force = false) {
       section(manual ? "跟进记录" : "执行说明", list(j.notes)) +
       (j.error && !has(s, "error accepted cancelled") ? failureNotice(j.error, j) : "") +
       (repairing(j) ? failureNotice(j.diagnostic, j) : ""), j.steps.length ? j.steps.length + " 步" : ""),
-    fold("threads", j.handoff?"AI 交接与对话":esc(aiName(j.provider))+" 对话", conversations(j)),
+    fold("threads", j.handoff?"AI 交接与对话":esc(aiName(j.provider))+" 对话", conversations(j)+modelHistory(j)),
     fold("technical", nexus ? "项目、分支与版本" : "项目与交付",
       '<div class="small">' + esc(project.name) + " · " + esc(j.area || kinds[j.kind]) + " · 创建于 " + time(j.created) + '</div>' +
       (!nexus ? (j.kind==="dev"&&j.base ? '<div class="mono">'+esc(j.branch)+" · "+esc(j.base.slice(0,8))+
@@ -2118,7 +2155,7 @@ function renderDetail(force = false) {
       (j.dispatchPending && has(s,"inbox ready")
         ? "调度 AI · "+esc(aiName(state.settings.dispatchProvider))+" · 等待分派执行 AI"
         : "执行 AI · "+esc(aiName(j.provider))+
-          (j.model||j.conversation?.model?" · "+esc(j.model||j.conversation.model):"")+
+          " · 模型 · "+esc(modelLabel(j))+
           (j.dispatchBy?" · 由 "+esc(aiName(j.dispatchBy))+" 分派":"")+
           (j.dispatchReason?" · "+esc(j.dispatchReason):""))+
       '</div>' : "") +
@@ -2311,6 +2348,21 @@ document.addEventListener("click", async (e) => {
       if (!provider) { toast("请选择接手的 AI"); break; }
       if (await post("switchProvider",{provider,fromProvider:j.provider||"codex"},j))
         toast("已更换为 "+aiName(provider)+"，原任务进度已保留");
+      break;
+    }
+    case "prepareModel":
+      $("confirm").innerHTML=modelPanel(j);
+      $("confirm").scrollIntoView({block:"nearest"});
+      $("handoffModel")?.focus();
+      break;
+    case "cancelModel":
+      $("confirm").replaceChildren();
+      break;
+    case "switchModel": {
+      const model=$("handoffModel")?.value || "";
+      if (!$("handoffModel")) break;
+      if (await post("switchModel",{model,fromModel:currentModelId(j)},j))
+        toast("已切换模型，原任务进度已保留");
       break;
     }
     case "prepareDistribution":

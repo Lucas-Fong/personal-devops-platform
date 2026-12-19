@@ -119,8 +119,9 @@ def failure(name, message):
     hint = str(message).lower()
     if "missing_cred" in hint or "no api key" in hint:
         return p.Invalid(name + " 缺少后台凭证，请在该工具的模型设置中完成认证后重新测试")
-    if any(k in hint for k in ("quota","balance","limit exceeded","额度","insufficient","429")):
-        return p.Invalid(name + " 额度不足或调用受限，可稍后重试或更换 AI")
+    if any(k in hint for k in ("quota","balance","limit exceeded","额度","insufficient","429",
+                               "usage limit","rate limit","exhausted","credit")):
+        return p.Invalid(name + " 额度不足或调用受限，可稍后重试、切换模型或更换 AI")
     if any(k in hint for k in ("session","resume","会话")):
         return p.Invalid(name + " 会话无法接续，请检查是否被占用，或更换 AI 接手")
-    return p.Invalid(name+" 未完成，请核对本机 CLI 登录、额度和网络")
+    return p.Invalid(name+" 未完成，请核对本机 CLI 登录、模型、额度和网络")

@@ -185,7 +185,12 @@ class Client:
                     rename_after = time.monotonic() + 5
         if self.finished["status"] != "completed":
             error = self.finished.get("error") or {}
-            raise p.Invalid("Codex 未完成 · " + p.clean(error.get("message") or self.finished["status"])[:650])
+            message = p.clean(error.get("message") or self.finished["status"])
+            hint = message.lower()
+            if any(k in hint for k in ("quota", "usage limit", "rate limit", "balance", "limit exceeded",
+                                       "额度", "insufficient", "429", "exhausted", "credit")):
+                raise p.Invalid("Codex 额度不足或调用受限，可稍后重试、切换模型或更换 AI")
+            raise p.Invalid("Codex 未完成 · " + message[:650])
         return {} if receipt else json.loads(self.answer)
 
 

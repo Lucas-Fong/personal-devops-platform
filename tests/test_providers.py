@@ -643,6 +643,105 @@ class Providers(unittest.TestCase):
             self.assertIn(txt,message)
             self.assertNotIn("do-not-expose",message)
 
+    def first_model(self,key):
+        models=patch.object(providers,"models",return_value=[dict(id="example",name="Example")])
+        models.start()
+        self.addCleanup(models.stop)
+        return "example"
+
+    def test_model_choices_are_validated_on_add_and_switch(self):
+        for value in ("", "  ", "bad; rm -rf /", "unknown", [], None, {"id":"x"}):
+            with self.assertRaises(p.Invalid):
+                self.add(model=value)
+        self.assertEqual(self.b.jobs, {})
+        j=self.add(provider="codebuddy")
+        target=self.first_model("codebuddy")
+        def request(model, **kw):
+            return dict(action="switchModel", id=j["id"], rev=j["rev"], model=model, **kw)
+        for value in ("", "   ", "not-a-model", None, ["x"]):
+            with self.assertRaises(p.Invalid):
+                self.b.change(request(value))
+        with self.assertRaises(p.Invalid):
+            self.b.change(request(""))
+        with self.assertRaises(p.Invalid):
+            self.b.change(request(target, fromModel="other"))
+        self.assertEqual(j["model"], "")
+        self.b.update(j, "paused", "暂停")
+        result=self.b.change(request(target, fromModel=""))
+        self.assertEqual(result, {"id": j["id"], "provider": "codebuddy", "model": target})
+        self.assertEqual(j["model"], target)
+
+    def test_model_switch_keeps_work_feedback_plan_and_starts_new_session(self):
+        j=self.add(provider="codebuddy")
+        path=self.b.work(j)
+        base=projects.prepare(self.b.projects[self.key],path,j,None)
+        (path/"started.txt").write_text("preserve")
+        sid=str(uuid.uuid4())
+        self.b.update(j,"error","失败",base=base,error="额度不足",feedback=["保留已做部分"],
+                      conversation={"id":sid,"title":"原对话"},steps=["步骤"],checks=["验收"],resume="ready")
+        target=self.first_model("codebuddy")
+        result=self.act(j,"switchModel",fromModel="",model=target)
+        self.assertEqual(result, {"id": j["id"], "provider": "codebuddy", "model": target})
+        self.assertEqual(j["state"], "error")
+        self.assertFalse(j["chatPending"])
+        self.assertIsNone(j["conversation"])
+        self.assertEqual(j["priorConversations"][0]["id"], sid)
+        self.assertEqual(j["modelHistory"][-1]["fromModel"], "")
+        self.assertEqual(j["modelHistory"][-1]["toModel"], target)
+        self.assertEqual(j["handoff"]["model"], target)
+        self.reopen()
+        j=self.b.jobs[j["id"]]
+        self.act(j,"resume")
+        self.assertEqual(j["state"], "ready")
+        new=str(uuid.uuid4())
+        def call(**kwargs):
+            self.assertEqual(kwargs["model"], target)
+            self.assertIsNone(kwargs["thread_id"])
+            self.assertIn("started.txt", kwargs["text"])
+            self.assertIn("额度不足", kwargs["text"])
+            self.assertIn("保留已做部分", kwargs["text"])
+            self.assertIn("步骤", kwargs["text"])
+            self.assertIn("验收", kwargs["text"])
+            kwargs["on_thread"](new, model=target)
+            return dict(question="", notes=[], summary="ok")
+        with patch.object(providers.codebuddy,"run",side_effect=call):
+            self.b.ask(j,{"feedback":j["feedback"]},None)
+        self.assertEqual(j["conversation"]["id"], new)
+        self.assertEqual(j["conversation"]["modelChoice"], target)
+        self.assertEqual(j["conversation"]["model"], target)
+        self.assertEqual((path/"started.txt").read_text(), "preserve")
+
+    def test_model_switch_rejected_while_busy_remote_or_restricted(self):
+        j=self.add(provider="codebuddy")
+        target=self.first_model("codebuddy")
+        req=dict(action="switchModel", model=target, fromModel="",
+                 id=j["id"], rev=j["rev"])
+        for bag in (self.b.running, self.b.chat_sync):
+            bag[j["id"]]=threading.Event()
+            with self.assertRaises(p.Invalid):
+                self.b.change(req)
+            bag.clear()
+        with self.assertRaises(p.Invalid):
+            self.b.change(req, remote={"page":"remote"})
+        with self.assertRaises(p.Invalid):
+            self.b.change(req, origin="notion")
+        for updates in (dict(batch={"key":"a"}), dict(state="published"), dict(accepted="a"),
+                        dict(buildReview={"key":"a"}), dict(stopRequested="paused"),
+                        dict(releaseSHA="a")):
+            with patch.dict(j,updates), self.assertRaises(p.Invalid):
+                self.b.change(req)
+        self.b.update(j,"paused","changed")
+        with self.assertRaises(p.Invalid):
+            self.b.change(req)
+        self.assertEqual(j["model"], "")
+
+    def test_provider_switch_resets_job_model(self):
+        self.b.change(dict(action="settings",provider="codebuddy"))
+        j=self.add(provider="codebuddy", model=self.first_model("codebuddy"))
+        self.switch(j,"codex")
+        self.assertEqual(j["model"], "")
+        self.assertEqual(j["model"], "")
+
     @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(),"macOS")
     def test_native_adapters_workspace_and_cancel(self):
         private=self.root/"private"

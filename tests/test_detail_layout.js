@@ -415,6 +415,35 @@ test("交接保留原对话，仅给 Codex 记录提供打开入口，执行和�
   }
 });
 
+test("单条需求展示当前模型并可切换，受限状态不提供入口",()=>{
+  state.providers=[{id:"codex",name:"Codex",installed:true,images:true,defaultModel:"default",
+      models:[{id:"default",name:"默认模型"},{id:"gpt-5.1-codex",name:"GPT-5.1 Codex"}]},
+    {id:"codebuddy",name:"CodeBuddy",installed:true,images:false,defaultModel:"default",
+      models:[{id:"default",name:"默认模型"},{id:"gpt-5",name:"GPT-5"}]}];
+  try {
+    const task={state:"paused",resume:"ready",provider:"codebuddy",model:"gpt-5",
+      conversation:{provider:"codebuddy",id:"new-session",model:"gpt-5"},
+      modelHistory:[{at:"2026-12-18T15:00:00+08:00",fromName:"默认模型",toName:"GPT-5",stage:"paused"}]};
+    const html=render(task);
+    assert.match(html,/执行 AI · CodeBuddy · 模型 · GPT-5/);
+    assert.match(html,/data-do="prepareModel"/);
+    assert.match(html,/模型切换记录 · 1 次/);
+    assert.doesNotMatch(render({...task,state:"coding"}),/data-do="prepareModel"/);
+    assert.doesNotMatch(render({...task,accepted:"sha"}),/data-do="prepareModel"/);
+    state.chatSync=["N-003"];
+    assert.doesNotMatch(render(task),/data-do="prepareModel"/);
+    const panel=scope.modelPanel(task);
+    assert.match(panel,/value="default"/);
+    assert.match(panel,/value="gpt-5" selected/);
+    assert.match(panel,/data-do="switchModel"/);
+    assert.match(panel,/不会自动切换到其他模型或 AI/);
+    const prefs=scope.providerSettings({provider:"codebuddy",providerLimits:{}});
+    assert.match(prefs,/data-pool-model="codebuddy"/);
+  } finally {
+    delete state.chatSync;
+    delete state.providers;
+  }
+});
 test("AI 下拉框从接入模块生成，未安装或不支持已有图片时禁止选择",()=>{
   state.providers=[{id:"codex",name:"Codex",installed:true,images:true},
     {id:"example",name:"Other <AI>",installed:true,images:false},
@@ -511,7 +540,7 @@ test("待分派任务说明调度与执行分工，已分派展示调度来源",
     state.dispatching=[];
     const routed=render({state:"inbox",provider:"codex",model:"exec-m",
       dispatchBy:"codebuddy",dispatchReason:"适合代码修改"});
-    assert.match(routed,/执行 AI · Codex · exec-m · 由 CodeBuddy 分派 · 适合代码修改/);
+    assert.match(routed,/执行 AI · Codex · 模型 · exec-m · 由 CodeBuddy 分派 · 适合代码修改/);
   } finally { delete state.dispatching; delete state.providers; state.settings={pause:false}; }
 });
 

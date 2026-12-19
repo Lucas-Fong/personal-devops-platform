@@ -603,6 +603,13 @@ class Board:
                 direct = bool(hint and hint in pool_ids)
                 if selected and data.get("expectedProvider"):
                     require(data["expectedProvider"] == selected, "默认 AI 已变化，请核对后再次提交")
+                chosen_model = None
+                if "model" in data:
+                    require(remote is None and origin == "local", "仅本机可以指定执行模型")
+                    require(kind != "manual" and selected, "手动项目不使用 AI 模型")
+                    chosen_model = data["model"]
+                    require(direct and isinstance(chosen_model,str) and chosen_model in
+                            [m["id"] for m in providers.models(selected)], "请先选择执行 AI 和可用模型")
                 prefix = {"nexus": "N", "dev": "D", "work": "W", "manual": "T"}[kind]
                 seq = max((int(k[2:]) for k in (*self.jobs, *self.deleted) if k.startswith(prefix+"-")), default=0) + 1
                 ident = f"{prefix}-{seq:03}"
@@ -639,7 +646,7 @@ class Board:
                             selected = providers.default_entry(self.cfg, project, saved)["provider"]
                     if selected:
                         j["provider"] = selected
-                        j["model"] = providers.model_for(self.cfg, project, selected)
+                        j["model"] = chosen_model or providers.model_for(self.cfg, project, selected)
                     if kind != "manual" and not direct:
                         j["dispatchPending"] = True
                         j["dispatchHint"] = hint
@@ -703,6 +710,43 @@ class Board:
                        conversation=None, priorConversations=prior, handoff=handoff,
                        chatPending=[], chatError=False, dispatchPending=False, dispatchHint="")
                 return {"id":j["id"],"provider":target.ID}
+            if action == "switchModel":
+                require(remote is None and origin == "local" and not manual, "仅本机可切换模型")
+                require(not busy and j["id"] not in self.chat_sync and not j.get("batch") and
+                        not j.get("buildReview") and not j.get("accepted") and not j.get("releaseSHA")
+                        and s in ("inbox","ready","waiting","paused","shelved","error","review"),
+                        "请等待执行或同步结束，或先暂停单条需求。验收授权和联合任务不能直接切换模型")
+                provider = providers.for_job(j)
+                current = providers.model_for(self.cfg, self.projects[j["project"]], provider.ID, job=j)
+                require(not j.get("dispatchPending"), "请先确定执行 AI")
+                target = data.get("model")
+                names = {item["id"]: item["name"] for item in providers.models(provider.ID)}
+                names[""] = "CLI 默认"
+                require(isinstance(target,str) and target in names, "请选择当前 AI 的可用模型")
+                require(target != current, "请选择与当前不同的模型")
+                if "fromModel" in data:
+                    require(data["fromModel"] in (current, j.get("model", "")), "请核对原模型和目标模型")
+                prior = list(j.get("priorConversations", []))
+                if j.get("conversation"):
+                    prior.append(j["conversation"])
+                old_name = names.get(current, current)
+                new_name = names[target]
+                handoff = dict(source=provider.NAME + " · " + old_name, at=now(), stage=s,
+                               base=j.get("base", ""), sha=j.get("sha", ""),
+                               steps=j.get("steps", []), checks=j.get("checks", []),
+                               files=j.get("files", [])[:100], notes=j.get("notes", [])[-8:],
+                               diagnostic=p.clean(j.get("error") or j.get("diagnostic") or "")[:3000],
+                               question=j.get("question", ""), summary=j.get("summary", ""),
+                               provider=provider.ID, fromModel=current, model=target)
+                model_history = [*j.get("modelHistory", []),
+                           {"provider": provider.ID, "fromModel": current, "toModel": target,
+                            "from": current, "to": target, "fromName": old_name, "toName": new_name,
+                            "at": now(), "stage": s}]
+                self.chat_retry.pop(j["id"], None)
+                record(j, s, provider.NAME+" · "+old_name+" → "+new_name+" · 已切换模型，保留原任务和工作目录",
+                       model=target, conversation=None, priorConversations=prior, handoff=handoff,
+                       modelHistory=model_history, chatPending=[], chatError=False)
+                return {"id": j["id"], "provider": provider.ID, "model": target}
             if action in ("joinProject","projectProduct","updateProjectBase","redoProject","detachProject"):
                 require(j["kind"]=="dev" and origin=="local" and remote is None and not busy,"请在本机核对软件需求")
                 if action=="joinProject":
@@ -992,7 +1036,7 @@ class Board:
         self.check_work(j)
         provider = providers.for_job(j)
         options["provider"] = provider.ID
-        options["model"] = providers.model_for(self.cfg, self.projects[j["project"]], provider.ID, job=j)
+        selected_model = options["model"] = providers.model_for(self.cfg, self.projects[j["project"]], provider.ID, job=j)
         if j["kind"] == "dev":
             guides = [name for name in ("AGENTS.md", "AI_HANDOFF.md")
                       if not (self.work(j)/name).is_symlink() and (self.work(j)/name).is_file()]
@@ -1026,6 +1070,10 @@ class Board:
         legacy = provider.CHAT_LINK and bool(j.get("sessions")) and not j.get("conversation") and not j.get("handoff")
         thread = j.get("conversation") or {}
         require(not thread or providers.for_job(thread) == provider, "会话与执行 AI 不匹配")
+        if thread and thread.get("modelChoice", selected_model) != selected_model:
+            self.update(j, j["state"], "模型已变化，将使用新会话，保留旧记录",
+                        priorConversations=[*j.get("priorConversations", []), thread], conversation=None)
+            thread = {}
         if thread and thread.get("generation",j["generation"]) != j["generation"] and not provider.CHAT_LINK:
             self.update(j,j["state"],"新工作目录使用新会话，保留旧记录",
                         priorConversations=[*j.get("priorConversations",[]),thread],conversation=None)
@@ -1047,8 +1095,9 @@ class Board:
                     else:
                         require(not thread or tid == thread["id"], "当前需求的对话编号不匹配")
                     entry = dict(id=tid, provider=provider.ID, generation=j["generation"],
-                                 model=model if isinstance(model,str) and model else thread.get("model",""), at=now() if forked_from else thread.get("at") or now(), title=title,
-                                 turns=thread.get("turns", 0)+1, phase=phase)
+                                 model=model if isinstance(model,str) and model else (thread.get("model","") or selected_model),
+                                 modelChoice=selected_model, at=now() if forked_from else thread.get("at") or now(),
+                                 title=title, turns=thread.get("turns", 0)+1, phase=phase)
                     self.update(j, j["state"], message, conversation=entry, **changes)
                     return
                 session = dict(id=tid, at=now(), phase=phase, title=title, branch=j["branch"])
