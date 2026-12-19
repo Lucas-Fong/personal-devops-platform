@@ -187,7 +187,7 @@ def _log_commits(root, refs, head, limit=MAX_COMMITS):
     if head:
         args.append("HEAD")
     try:
-        out = p.git(root, *args, timeout=20)
+        out = p.git(root, *args, timeout=20, strip=False)
     except (p.Invalid, OSError) as exc:
         text = str(exc).lower()
         if any(word in text for word in ("does not have any commits", "bad default revision",
@@ -249,7 +249,7 @@ def _content_commits(root, refs, head, terms, limit=MAX_COMMITS):
 def _commit_info(root, sha):
     sha = _resolve(root, sha)
     try:
-        out = p.git(root, "show", "-s", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b", sha, timeout=10)
+        out = p.git(root, "show", "-s", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b", sha, timeout=10, strip=False)
     except (p.Invalid, OSError) as exc:
         raise p.Invalid("无法读取该历史提交：" + _clean(exc)) from exc
     parts = out.split("\x1f", 5)
@@ -326,7 +326,7 @@ def _file_at(root, sha, path):
                 "truncated": True, "content": "",
                 "message": "文件超过 " + str(MAX_FILE_BYTES // 1000) + " KB，仅显示摘要"}
     try:
-        content = p.git(root, "cat-file", "blob", obj, timeout=15)
+        content = p.git(root, "cat-file", "blob", obj, timeout=15, strip=False)
     except (p.Invalid, OSError) as exc:
         raise p.Invalid("无法读取历史文件：" + _clean(exc)) from exc
     if "\x00" in content or _looks_binary(content):

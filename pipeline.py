@@ -81,7 +81,7 @@ def compiler_diagnostic(output):
     return clean("\n".join(line[:640] for line in parts))[:3400]
 
 
-def run(args, cwd, *, timeout=60, inp=None, env=ENV, stop=None, trace=None, dest=None, observe=None, ok_codes=(0,)):
+def run(args, cwd, *, timeout=60, inp=None, env=ENV, stop=None, trace=None, dest=None, observe=None, ok_codes=(0,), strip=True):
     """No shell interpolation. Cancel the entire local process group on interruption."""
     if stop and stop.is_set():
         raise Stopped()
@@ -141,7 +141,7 @@ def run(args, cwd, *, timeout=60, inp=None, env=ENV, stop=None, trace=None, dest
                 elif ENV_FAILURE.search(output) and not ENV_FAILURE.search(detail):
                     detail = next(s[:500] for s in output.splitlines() if ENV_FAILURE.search(s)) + "\n" + detail
             raise Invalid(f"{Path(args[0]).name} 退出码 {p.returncode}\n" + clean(detail))
-        return output.strip()
+        return output.strip() if strip else output
 
 
 def git(root, *args, **opts):

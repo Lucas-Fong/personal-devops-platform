@@ -27,20 +27,20 @@ class History(unittest.TestCase):
         (self.repo/"src/app.py").write_text("version = 1\n")
         p.git(self.repo, "add", ".")
         p.commit(self.repo, "base")
-        self.base = p.head(self.repo)
+        self.base = p.head(self.repo,"HEAD")
 
         p.git(self.repo, "checkout", "-q", "-b", "fix/timeout")
         (self.repo/"src/app.py").write_text("version = 2\n# timeout fix\n")
         p.git(self.repo, "add", ".")
         p.commit(self.repo, "fix timeout on old branch")
-        self.fix = p.head(self.repo)
+        self.fix = p.head(self.repo,"HEAD")
 
         p.git(self.repo, "checkout", "-q", "main")
         p.git(self.repo, "checkout", "-q", "-b", "feature/content")
         (self.repo/"src/feature.py").write_text("magic_old_fix = True\n")
         p.git(self.repo, "add", ".")
         p.commit(self.repo, "调整逻辑")
-        self.content = p.head(self.repo)
+        self.content = p.head(self.repo,"HEAD")
 
         p.git(self.repo, "checkout", "-q", "main")
         (self.repo/"README.md").write_text("main moves on\n")
@@ -48,7 +48,7 @@ class History(unittest.TestCase):
         (self.repo/".env").write_text("SECRET=value\n")
         p.git(self.repo, "add", ".")
         p.commit(self.repo, "main moves on")
-        self.main = p.head(self.repo)
+        self.main = p.head(self.repo,"HEAD")
 
         self.board = Board(self.root/"board", self.repo)
         self.addCleanup(self.board.db.close)
@@ -184,7 +184,7 @@ class History(unittest.TestCase):
                            branch="fix/timeout", files=["src/app.py"])
         refs_before = p.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)")
         status_before = p.git(self.repo, "status", "--porcelain")
-        head_before = p.head(self.repo)
+        head_before = p.head(self.repo,"HEAD")
 
         self.board.history_search(self.project, query="timeout")
         self.board.history_file(self.project, "project", self.fix, "src/app.py")
@@ -205,7 +205,7 @@ class History(unittest.TestCase):
 
         self.assertEqual(p.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)"), refs_before)
         self.assertEqual(p.git(self.repo, "status", "--porcelain"), status_before)
-        self.assertEqual(p.head(self.repo), head_before)
+        self.assertEqual(p.head(self.repo,"HEAD"), head_before)
 
     def test_read_only_http_endpoints(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
