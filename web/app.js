@@ -97,7 +97,7 @@ function projectPoolHTML(project) {
 function projectAISelect(dispatchProvider = "", dispatchModel = "", project = null, globalOnly = false) {
   const dispatchKey = dispatchProvider || state.settings.dispatchProvider || "codex";
   const inheritModel = dispatchProvider ? "CLI 默认" : "跟随全局 · " + (state.settings.dispatchModel || "CLI 默认");
-  return '<div class="ai-project"><label class="stack">项目调度 AI<select name="dispatchProvider" id="projectDispatchAI">'+
+  return '<div class="ai-project" id="projectAI"><label class="stack">项目调度 AI<select name="dispatchProvider" id="projectDispatchAI">'+
     aiOptions(dispatchProvider || "", "跟随全局 · " + aiName(state.settings.dispatchProvider)) +
     '</select></label><label class="stack">调度模型<select class="field" name="dispatchModel" id="projectDispatchModel" aria-label="项目调度模型">'+
     modelOptions(dispatchKey, dispatchModel || "", inheritModel) + '</select></label></div>'+
@@ -131,14 +131,14 @@ function providerSettings(s) {
       '<small id="ai-status-'+esc(p.id)+'" role="status"'+(status&&!testing?' class="'+(status.ok?'ai-connected':'ai-failed')+'"':'')+'>'+
       esc(modelStatus(p, e.model, testing))+'</small>'+
       '<label class="pool-field">默认模型<select class="field" data-pool-model="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 模型"'+(testing?' disabled':'')+'>'+modelOptions(p.id, e.model, "CLI 默认")+'</select></label>'+
-      '<label class="pool-field">并行<select data-pool-limit="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 并行上限">'+
+      '<label class="pool-field">并行<select data-pool-limit="'+esc(p.id)+'" data-limit="'+esc(p.id)+'" aria-label="'+esc(p.name)+' 并行上限">'+
       [1,2,3,4].map(n=>'<option value="'+n+'"'+(n===(e.limit||2)?' selected':'')+'>'+n+' 项</option>').join('')+'</select></label>'+
       '<button class="btn flat" data-do="testProvider" data-ai="'+esc(p.id)+'"'+(!p.installed||testing?' disabled':'')+'>测试连接</button></div>';
   }).join("");
-  return '<section class="ai-prefs"><h4>调度 AI</h4>'+
+  return '<section class="config-card" id="defaultAI"><h4>调度 AI</h4>'+
     row("调度 AI","dispatchAI","dispatchModel",s.dispatchProvider||"codex",s.dispatchModel,
       "提交时直接指定池内 AI 可跳过调度。未指定时由调度 AI 选择，调度失败时使用池内第一个 AI。")+
-    '<h4>执行 AI 池</h4><p class="small">勾选后参与新任务分派。未勾选时也能保存默认模型。已有任务不受影响。</p>'+
+    '</section><section class="config-card ai-prefs config-wide"><h4>执行 AI 池</h4><p class="small">勾选后参与新任务分派。未勾选时也能保存默认模型。已有任务不受影响。</p>'+
     '<div class="ai-pool">'+rows+'</div>'+
     '<p class="small">测试连接会用所选模型发送一次固定测试文字。DeepSeek Harness 复用本机 API 配置，无需在工作台填写密钥。</p></section>';
 }
@@ -488,18 +488,19 @@ function projectDialog(create) {
   const p = currentProject();
   if (create || p.rootId) return startProjectWizard(create ? null : p);
   const d = $("prefs");
-  const field = (label,id,value,limit) => '<label class="stack">' + label + '<textarea class="field" id="' + id + '" maxlength="' + limit + '" rows="3">' + esc(value) + '</textarea></label>';
+  const field = (label,id,value,limit) => '<label class="stack config-wide">' + label + '<textarea class="field" id="' + id + '" maxlength="' + limit + '" rows="3">' + esc(value) + '</textarea></label>';
   d.innerHTML = '<div class="row dialog-head"><h2 id="pref-title">' + esc(p.name) + ' · 项目配置</h2><span class="spacer"></span>' + closeBtn + '</div><div class="dialog-body">' +
-    '<p class="small">' + esc(policies[p.kind]) + (p.repo ? '<br><code>' + esc(p.repo) + '</code>' : '') + '</p>' +
-    (p.id === "nexus" && !state.demo ? '<details id="distributionPanel"><summary>内测发布</summary><div id="distribution"></div></details>' : "") +
+    '<div class="config-fields"><p class="small">' + esc(policies[p.kind]) + (p.repo ? '<br><code>' + esc(p.repo) + '</code>' : '') + '</p>' +
     (p.kind!=="manual"?projectAISelect(p.dispatchProvider,p.dispatchModel,p):"") +
-    field("项目背景","background",p.background,6000) + field("项目配置 · 交付要求和限制","config",p.config,3000) +
+    (p.id === "nexus" && !state.demo ? '<details class="config-wide" id="distributionPanel"><summary>内测发布</summary><div id="distribution"></div></details>' : "") +
+    field("项目背景","background",p.background,6000) + field("项目配置 · 交付要求和限制","config",p.config,3000) + '</div>' +
     '<p class="small note-text">仅用于本项目后续任务。请勿填写密钥。</p>' +
     setupAdvanced(p.kind,p.options || {interval:60,parallel:4,delivery:"manual"},true,
       {panel:btn("notion",p.binding?.enabled?"管理 Notion 知识库":"连接 Notion 知识库"),enabled:!!p.binding?.enabled}) +
     (p.knowledge ? '<details><summary>Notion 项目资料</summary><p>' + esc(p.knowledge) + '</p></details>' : "") +
-    '<div class="actions">' + btn("saveProfile", "保存配置", "primary") + "</div></div>";
+    '</div><div class="actions config-actions">' + btn("saveProfile", "保存配置", "primary") + "</div>";
   renderDistribution("");
+  d.classList.add("config-dialog");
   if (!d.open) d.showModal();
 }
 function notionDialog() {
@@ -523,6 +524,7 @@ function notionDialog() {
     (b?.enabled ? btn("syncNotion","立即同步","primary","refresh") + btn("bind","保存设置") + btn("disconnect","断开同步","danger")
       : b ? btn("bind","重新连接","primary") : btn("bind","绑定已有项目页","primary") + btn("provision","初始化并绑定")) + '</div>' +
     '<p class="small note-text" role="status" id="notionResult"></p>') + '</div>';
+  d.classList.remove("config-dialog");
   if (!d.open) d.showModal();
 }
 $("project").onchange = () => changeProject($("project").value);
@@ -1560,20 +1562,23 @@ function prefs() {
   d.innerHTML =
     '<div class="row dialog-head"><h2 id="pref-title">调度设置</h2><span class="spacer"></span>' +
     closeBtn +
-    '</div><div class="dialog-body"><h4>同时运行上限</h4><div class="parallel-limits">' + limits +
-    '</div>' + providerSettings(s) + (state.reviewPrep ? '<section><label class="stack">Nexus 验收方式<select id="autoReview">' +
+    '</div><div class="dialog-body"><div class="settings-grid">' +
+    '<section class="config-card"><h4>同时运行上限</h4><div class="parallel-limits" id="limit">' + limits +
+    '</div><p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p></section>' +
+    providerSettings(s) + (state.reviewPrep ? '<section class="config-card"><label class="stack">Nexus 验收方式<select id="autoReview">' +
       '<option value="auto"' + (state.reviewPrep.automatic ? ' selected' : '') + '>自动 · 先做完的单独打包安装</option>' +
       '<option value="manual"' + (!state.reviewPrep.automatic ? ' selected' : '') + '>手动 · 自选单项或联合验收</option>' +
       '</select></label><p class="small">自动安装会重启 Nexus。一次只装一个待验收版本，有依赖的需求等前置项合入后再准备。合入 main 仍需你验收。</p></section>' : '') +
-    '<p class="small">测试和打包合计最多 ' + state.buildLimit + ' 项。磁盘空间不足时自动等候。调低上限不会中断当前任务。</p>' +
-    '<section><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p></section><section><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p><p class="small rule">各平台使用各自的本机登录和额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section><section class="small">main · ' +
-    esc(state.main.slice(0, 8)) +
-    "　可用空间 " +
-    state.free +
-    ' GB</section><details class="setup-extra"><summary>全局项目偏好</summary><label class="stack">新项目默认继承，可在项目偏好中关闭<textarea id="defaultPrefs" class="field" rows="4" maxlength="1200">' + esc(state.onboarding?.defaults) + '</textarea></label></details><div class="actions">' +
+    '<section class="config-card"><h4>停止单条需求</h4><p>打开任务卡，暂停后可在「需处理」继续，搁置后可在「已搁置」恢复。确认取消后仅保留记录和产物。</p>' +
+    '<p class="small rule">各平台使用各自的本机登录和额度。关闭面板后，服务仍会继续运行。「暂停调度」只影响新的调度。</p></section>' +
+    '<section class="config-card' + (state.reviewPrep ? ' config-wide' : '') + '"><h4>本机发布</h4><p>安装、回退和合并 main 每次只执行一项。安装前自动备份 ~/Applications/Nexus.app，更新后沿用你的账号和配置。上一项待验收时，后续安装会排队。</p>' +
+    '<p class="small rule">main · ' + esc(state.main.slice(0, 8)) + '　可用空间 ' + state.free + ' GB</p></section></div>' +
+    '<details class="setup-extra"><summary>全局项目偏好</summary><label class="stack">新项目默认继承，可在项目偏好中关闭<textarea id="defaultPrefs" class="field" rows="4" maxlength="1200">' + esc(state.onboarding?.defaults) + '</textarea></label></details>' +
+    '</div><div class="actions config-actions">' +
     btn("save", "保存", "primary") +
     btn("pauseAll", s.pause ? "恢复调度" : "暂停调度") +
-    "</div></div>";
+    "</div>";
+  d.classList.add("config-dialog");
   d.showModal();
 }
 function example() {
@@ -1598,6 +1603,7 @@ function example() {
       )
       .join("") +
     "</section></div>";
+  d.classList.remove("config-dialog");
   d.showModal();
 }
 function previousConversations(j) {

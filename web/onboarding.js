@@ -96,7 +96,7 @@ function softwareOptions(o, nexus) {
   </section>`;
 }
 
-function setupAdvanced(kind, options, legacy = false, notion = {}) {
+function setupAdvanced(kind, options, legacy = false, notion = {}, editing = legacy) {
   const secs = options.interval ?? 60;
   const intervals = [...new Set([30,60,300,900,1800,3600,0,secs])].map(n=>[n,intervalCopy(n)]);
   if (!legacy) intervals.push(["custom","自定义…"]);
@@ -106,11 +106,11 @@ function setupAdvanced(kind, options, legacy = false, notion = {}) {
     <p class="small">Mac 唤醒且工作台在线时同步。</p>`;
   const delivery = kind==="nexus" || (!legacy && kind==="dev") ? softwareOptions(options,kind==="nexus") :
     !legacy ? setupSelect("delivery","验收后交付",options.delivery,[["folder","保存到项目目录 / 交付成果"],["manual","仅保留工作台副本"]]) : "";
+  const scheduling = `${setupSelect("setupLimit","项目并行上限",options.parallel,[1,2,3,4].map(n=>[n,n+" 个任务"]))}
+    <div class="setup-notion">${notion.panel||""}${syncOptions}</div>`;
   return `<details class="setup-extra" id="advanced">
     <summary>${icon("sliders")}高级配置<span class="spacer"></span><small>${["dev","nexus"].includes(kind)?"分支 · 验收 · 构建 · 发布":"交付"} · 并行 · Notion</small></summary>
-    ${delivery}
-    ${setupSelect("setupLimit","项目并行上限",options.parallel,[1,2,3,4].map(n=>[n,n+" 个任务"]))}
-    <div class="setup-notion">${notion.panel||""}${syncOptions}</div>
+    ${editing && delivery ? `<div class="config-fields">${delivery}<div>${scheduling}</div></div>` : delivery + scheduling}
   </details>`;
 }
 
@@ -170,11 +170,12 @@ function startProjectWizard(project, openGitHub=false) {
     const advanced=editing?setupAdvanced(form.kind,form.options,false,{
       panel:control("notion",project.binding?.enabled?"管理 Notion 知识库":"连接 Notion 知识库","flat","nodes"),
       enabled:!!project.binding?.enabled
-    }):"";
+    },editing):"";
+    const templates = `<div class="setup-line"><strong>${kinds[form.kind]}</strong><span class="tag green">${esc(source)}</span>
+        <span class="spacer"></span>${saved.length ? setupSelect("template","应用模板",form.template,[["","内置模板"],...saved.map(t=>[t.name,t.name])]):""}</div>`;
+    const ai = projectAISelect(form.dispatchProvider,form.dispatchModel,form,!editing);
     return `${editing?`<div class="bound-root">${icon("folder")}<span>${esc(form.directory)}</span>${control("open","打开","flat")}</div>`:""}
-      <div class="setup-line"><strong>${kinds[form.kind]}</strong><span class="tag green">${esc(source)}</span>
-        <span class="spacer"></span>${saved.length ? setupSelect("template","应用模板",form.template,[["","内置模板"],...saved.map(t=>[t.name,t.name])]):""}</div>
-      ${projectAISelect(form.dispatchProvider,form.dispatchModel,form,!editing)}
+      ${editing ? `<div class="config-fields">${templates}${ai}</div>` : templates + ai}
       <p class="brief-hint">可以直接用模板，也可以写一句最在意的事，让 AI 帮你补全。</p>
       <textarea class="field project-brief" name="brief" aria-label="项目偏好" rows="5" maxlength="3000" placeholder="${form.kind==="dev"?"例如，只做网页版，改界面时给我看截图。":"例如，先给一页结论，表格都要注明数据来源。"}">${esc(form.brief)}</textarea>
       <div class="brief-actions"><div class="brief-tags" aria-label="常用要求">${quickChoices().map(([label,text],i)=>
@@ -260,6 +261,8 @@ function startProjectWizard(project, openGitHub=false) {
     const refs=keepScroll && d.querySelector("[data-references]")?.open;
     let body = [basics,preferences,services,summary,resultPage,githubUI][step]();
     const label = editing ? step===5?"保存连接":"保存配置" : ["下一步","下一步","核对配置","确认创建","进入项目"][step];
+    // The edit form shares this dialog with project creation and GitHub setup.
+    d.classList.toggle("config-dialog", editing && step===1);
     d.innerHTML = `<div class="setup-head row"><h2 id="setupTitle">${editing?esc(project.name)+" · 项目配置":step===4?"初始化结果":"新建项目"}</h2>
       <span class="spacer"></span><button class="iconbtn" type="button" data-setup="close" aria-label="关闭">${icon("close",19)}</button></div>
       ${!editing && step<4?`<ol class="setup-steps">${stepNames.map((text,i)=>`<li class="${step===i?"now":i<step?"passed":""}" ${step===i?'aria-current="step"':""}><i>${i<step?icon("tick",12):i+1}</i>${text}</li>`).join("")}</ol>`:""}

@@ -1838,3 +1838,135 @@ dialog #toast {
   .history-compare-row input.field { flex-basis: 100%; }
   .history-file-view { white-space: pre-wrap; }
 }
+
+/* Both dialogs are reused. Older scheduling forms also expose the limit controls. */
+#prefs:is(.config-dialog, :has(.parallel-limits, #testLimit, #background)),
+#setupDialog.config-dialog {
+  --config-pad: clamp(14px, 2vw, 24px);
+  width: min(1120px, calc(100% - clamp(12px, 3vw, 40px)));
+  max-height: min(960px, calc(100dvh - 24px));
+}
+#prefs.config-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.config-dialog > .dialog-head,
+.config-dialog > .config-actions {
+  flex: none;
+  padding: 12px var(--config-pad);
+}
+.config-dialog > .config-actions {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+/* Keep the controls accessible when a form still renders actions inside its body. */
+#prefs > .dialog-body > .actions:has([data-do="save"], [data-do="saveProfile"]) {
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.config-dialog > .row h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.config-dialog > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 16px var(--config-pad);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.config-dialog :is(label, select, textarea, input.field, .bound-root span) {
+  min-width: 0;
+  max-width: 100%;
+}
+.config-dialog textarea.field {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
+.config-dialog .config-fields,
+.config-dialog .settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.config-dialog .config-fields { align-items: start; }
+.config-dialog .config-fields > * { min-width: 0; }
+.config-dialog .config-fields > label.stack,
+.config-dialog .config-fields > .project-flow,
+.config-dialog .project-flow > h3:first-child { margin-top: 0; }
+.config-dialog .config-wide { grid-column: 1 / -1; }
+.config-dialog .config-fields textarea.field,
+.config-dialog [data-references] textarea.field {
+  margin: 0;
+  min-height: clamp(96px, 15dvh, 156px);
+  line-height: 1.55;
+}
+.config-dialog .config-card {
+  min-width: 0;
+  margin-top: 0;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.config-dialog .config-card h4,
+.config-dialog .config-card label.stack {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.config-dialog .config-card p { margin-top: 6px; line-height: 1.55; }
+.config-dialog .config-card .rule { margin-top: 9px; padding-top: 9px; }
+.config-dialog .config-card select,
+.config-dialog .config-card .field { background: var(--paper); font-weight: 400; }
+.config-dialog .config-card .parallel-limits { margin: 8px 0 6px; }
+.config-dialog .settings-grid .ai-prefs { grid-row: span 2; }
+/* Keep model controls in their original rows for pool editing and connection tests. */
+.config-dialog .ai-pool,
+.config-dialog .project-pool {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 10px 18px;
+}
+.config-dialog .config-fields > .project-pool,
+.config-dialog .project-pool > .small,
+.config-dialog .project-pool + .note-text { grid-column: 1 / -1; }
+.config-dialog .config-fields > .ai-project,
+.config-dialog .config-fields > .project-pool,
+.config-dialog .project-pool + .note-text { margin: 0; }
+.config-dialog .pool-item,
+.config-dialog .pool-fields,
+.config-dialog .ai-pool-row { min-width: 0; }
+.config-dialog .pool-item .pool-fields { padding-left: 0; }
+.config-dialog .ai-pool-row { padding: 8px 0; align-content: start; }
+.config-dialog .ai-pool-row > small { overflow-wrap: anywhere; }
+.config-dialog .setup-extra { margin-top: 14px; }
+@media (max-width: 720px) {
+  .config-dialog .config-fields,
+  .config-dialog .settings-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .config-dialog .settings-grid .ai-prefs { grid-row: auto; }
+  .config-dialog :is(.ai-pool, .project-pool, .ai-project, .ai-role) { grid-template-columns: minmax(0, 1fr); }
+  .config-dialog .config-card { padding: 12px; }
+}
+@media (max-width: 480px) {
+  .config-dialog .parallel-limits { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .config-dialog .parallel-limits label {
+    display: grid;
+    grid-template-columns: 6em minmax(0, 1fr);
+    align-items: center;
+  }
+  .config-dialog .parallel-limits select { margin: 0; }
+  .config-dialog .ai-pool-row .pool-field { grid-column: 1 / -1; }
+  .config-dialog .config-card select { font-size: 13px; padding: 7px; }
+  .config-dialog .setup-line label.stack { flex-wrap: wrap; }
+}
+@media (max-height: 500px) {
+  .config-dialog > :is(.dialog-head, .config-actions, .setup-head, .setup-foot) { padding-block: 7px; }
+}
