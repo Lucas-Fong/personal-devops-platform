@@ -468,6 +468,79 @@ class BatchReview(unittest.TestCase):
         self.assertFalse(z.get("needsDiagnosis"))
         self.assertEqual(z["state"],"release")
 
+    def recheck_decision(self, rows, rejected):
+        payload = self.decision(rows, rejected)
+        keep = "、".join(x["id"] for x in rows if x is not rejected)
+        payload["confirm"] = "重新实测 " + rows[0]["sha"] + " · 保留 " + keep + " · 打回 " + rejected["id"]
+        return payload
+
+    def test_partial_rebuilds_only_retained_tasks_before_fresh_evidence_and_consent(self):
+        b = self.b
+        rejected, keep = rows = self.joint_review()
+        keep["area"] = "日历"
+        reviewed, key = keep["sha"], keep["batch"]["key"]
+        dest = self.root/"remote.git"
+        p.git(self.root, "clone", "--bare", str(self.repo), str(dest))
+        artifact = b.home/"fake"/"Nexus.app"
+        def check_tree(root, **opts):
+            self.assertFalse((root/"Sources/item0.swift").exists())
+            self.assertTrue((root/"Sources/item1.swift").exists())
+            return 101
+        with patch.object(p,"verify",return_value="joint"), patch.object(installer,"lifecycle"), \
+                patch.object(p,"test_build",side_effect=check_tree), patch.object(p,"package"), \
+                patch.object(p,"publish",return_value=(str(artifact),"joint")), \
+                patch.object(installer,"replace",return_value=("prev","11")) as swap, \
+                patch.object(release,"destination",return_value=str(dest)):
+            self.cmd(keep,"runtimeCheck",sha=reviewed,expected="5",observed="5",checked=True)
+            old_proof = keep["runtimeProof"]
+            with self.assertRaisesRegex(p.Invalid,"实测"):
+                self.cmd(rejected,"partialAccept",**self.decision(rows,rejected))
+            result = self.cmd(keep,"partialAccept",**self.recheck_decision(rows,rejected))
+            self.assertEqual(result,dict(retained=[keep["id"]],rejected=[rejected["id"]]))
+            self.assertEqual(rejected["state"],"ready")
+            self.assertEqual(keep["state"],"verify")
+            self.assertNotEqual(keep["sha"],reviewed)
+            self.assertNotEqual(keep["batch"]["key"],key)
+            self.assertFalse(keep["accepted"] or keep["runtimeProof"] or keep["batchAccepted"])
+            self.assertEqual(b.local["sha"],reviewed)
+            # The returned item can be under repair while the retained item is rebuilt.
+            b.running[rejected["id"]]=threading.Event()
+            b.update(rejected,"coding","concurrent repair")
+            b.sync_requested=False
+            self.run_stage(keep,"testing")
+            self.run_stage(keep,"packaging")
+            b.sync_requested=False
+            self.run_stage(keep,"installing")
+            swap.assert_called_once()
+            self.assertEqual(keep["state"],"review")
+            self.assertEqual(p.head(dest),self.base)
+            confirm="合并 main "+keep["sha"]+" v1.0.1 · "+keep["id"]
+            keep["runtimeProof"]=old_proof
+            with self.assertRaisesRegex(p.Invalid,"实测"):
+                self.cmd(keep,"accept",confirm=confirm)
+            self.cmd(keep,"runtimeCheck",sha=keep["sha"],expected="3",observed="3",checked=True)
+            self.assertFalse(keep["accepted"])
+            self.cmd(keep,"accept",confirm=confirm)
+            proof=keep.pop("runtimeProof")
+            with self.assertRaisesRegex(p.Invalid,"实测"):
+                b.ship(keep,self.stop)
+            keep["runtimeProof"]=proof
+            self.run_stage(keep,"releasing")
+            self.assertEqual(p.head(dest),keep["releaseSHA"])
+            self.assertEqual(rejected["state"],"coding")
+
+    def test_partial_mixed_survivors_recheck_together_without_authorizing_old_build(self):
+        a,z,back=rows=self.joint_review(3)
+        z["area"]="日历"
+        with patch.object(p,"verify",return_value="joint"):
+            self.cmd(a,"partialAccept",**self.recheck_decision(rows,back))
+        self.assertEqual(batch.members(self.b,a),[a,z])
+        self.assertTrue(all(x["state"]=="verify" and not x["accepted"] for x in (a,z)))
+        self.assertFalse(back.get("batch"))
+        self.assertEqual(back["returnCount"],1)
+        batch.split(self.b,a,"split")
+        self.assertTrue(all(x["state"]=="packready" and not x["batch"] for x in (a,z)))
+
     def test_partial_five_to_four_one_release_no_package(self):
         b = self.b
         rows = self.joint_review(5)

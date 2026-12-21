@@ -1116,33 +1116,36 @@ function partialDecision(snapshot, returns) {
   const blocked = keep.find(x => x.dependsOn && state.jobs.find(j => j.id === x.dependsOn)?.state !== "published");
   const overlap = keep.find(x => back.some(y => y.files?.some(f => x.files?.includes(f))));
   const shared = overlap && back.find(y => y.files?.some(f => overlap.files.includes(f)));
-  const missing = keep.find(x=>x.runtimeKind && !x.runtimeVerified);
-  const problem = missing ? missing.id + " 尚未实测，请先核对或将它打回。" : blocked ? blocked.id + " 依赖 " + blocked.dependsOn + "，前置需求尚未合入，不能单独通过。" :
+  const recheck = keep.some(x=>x.runtimeKind);
+  const problem = blocked ? blocked.id + " 依赖 " + blocked.dependsOn + "，前置需求尚未合入，不能单独通过。" :
     !back.length ? "请选择需要打回的需求。" : !keep.length ? "至少保留一项通过的需求。" :
     back.some(x => !returns[x.id].trim()) ? "请填写每项打回原因。" : "";
   const caution = shared ? overlap.id + " 和 " + shared.id + " 改了同一文件，请确认可以分开使用。若有冲突会停止合并。" : "";
-  return {keep, back, problem, caution, payload:{
+  const notice = recheck ? "移除打回项后，工作台会重新测试、打包并安装保留项。请在新版本上实测并再次验收，本次操作不会发布。" :
+    "通过项一起复测，成功后合入 GitHub main 并创建 v" + number + "。不重新打包，本机仍保留含打回项的测试版。";
+  const submit = recheck ? "保留 " + keep.length + " 项并重新安装" : "通过 " + keep.length + " 项并合并 main";
+  return {keep, back, problem, caution, notice, submit, recheck, payload:{
     main, members:rows.map(x => [x.id, x.rev, x.batchSource.sha]), returns,
-    confirm:"合并 main " + job.sha + " v" + number + " · 通过 " + ids(keep) + " · 打回 " + ids(back),
+    confirm:(recheck ? "重新实测 " + job.sha + " · 保留 " : "合并 main " + job.sha + " v" + number + " · 通过 ") +
+      ids(keep) + " · 打回 " + ids(back),
   }};
 }
 function partialMarkup(snapshot) {
-  const {rows, number} = snapshot;
+  const {rows} = snapshot;
   return '<div class="partial-head"><h2 id="partial-title">部分验收</h2><span class="small">' +
     rows.length + ' 项需求</span></div><div class="partial-items">' +
     rows.map((x,i) => '<div class="partial-item"><div class="partial-row"><span class="mono">' + esc(x.id) +
       '</span><strong>' + esc(x.title) + '</strong><div class="partial-choice">' +
-      ['通过','打回'].map((label,k) => '<label><input type="radio" name="pick-' + i + '" value="' + k +
+      ['保留','打回'].map((label,k) => '<label><input type="radio" name="pick-' + i + '" value="' + k +
         '" aria-label="' + esc(x.id + ' ' + label) + '"' + (k ? '' : ' checked') + '><span>' + label +
         '</span></label>').join('') + '</div></div><textarea rows="2" maxlength="8000" hidden aria-label="' +
       esc(x.id + ' 打回原因') + '" placeholder="写下需要修改的地方，仅反馈给这项需求"></textarea></div>').join("") +
     '</div><div class="partial-foot">' + dependencyNotice(rows) +
     '<p class="review-dependency" id="partial-hint" role="status" hidden></p>' +
     '<p id="partial-error" role="alert" hidden></p><div id="partial-summary" aria-live="polite"></div>' +
-    '<p class="small">通过项一起复测，成功后合入 GitHub main 并创建 v' + esc(number) +
-    '。不重新打包，本机仍保留含打回项的测试版。</p><div class="actions">' +
+    '<p class="small" id="partial-notice">' + esc(partialDecision(snapshot,{}).notice) + '</p><div class="actions">' +
     '<button type="button" class="btn" id="partial-cancel">取消</button>' +
-    '<button type="button" class="btn primary" id="partial-submit" disabled>确认合并</button></div></div>';
+    '<button type="button" class="btn primary" id="partial-submit" disabled>确认选择</button></div></div>';
 }
 function openPartial(job) {
   const rows = batchJobs(job);
@@ -1170,10 +1173,11 @@ function openPartial(job) {
     const {keep, back, problem, caution} = choice;
     hint.textContent = problem || caution;
     hint.hidden = !hint.textContent;
-    $("partial-summary").innerHTML = '<strong>通过 ' + keep.length + ' 项</strong><span>打回 ' + back.length +
+    $("partial-notice").textContent = choice.notice;
+    $("partial-summary").innerHTML = '<strong>保留 ' + keep.length + ' 项</strong><span>打回 ' + back.length +
       ' 项' + (back.length ? ' · ' + back.map(x=>esc(x.id)).join("、") : '') + '</span>';
     submit.disabled = pending || !!problem;
-    submit.textContent = pending ? "正在核对提交…" : "通过 " + keep.length + " 项并合并 main";
+    submit.textContent = pending ? "正在核对提交…" : choice.submit;
     return choice;
   }
   panel.addEventListener("input", refresh);
@@ -1191,10 +1195,11 @@ function openPartial(job) {
     const result = await post("partialAccept", payload, job);
     if (result) {
       panel.close();
-      current = result.approved[0];
+      const kept = result.retained || result.approved;
+      current = kept[0];
       renderDetail(true);
       $("detail").scrollTop = 0;
-      toast(result.approved.length + " 项已排队复测，" + result.rejected.length + " 项已打回");
+      toast(kept.length + (result.retained ? " 项将重新安装并等待实测，" : " 项已排队复测，") + result.rejected.length + " 项已打回");
     } else {
       pending = false;
       for (const field of panel.querySelectorAll("input,textarea,button")) field.disabled = false;
@@ -2234,6 +2239,8 @@ function renderDetail(force = false) {
       '</div>' : "") +
     groupNav + (partial ? '<p class="small">已打回 ' + esc(partial.rejected.join("、")) +
       (state.installed?.sha === partial.reviewed ? '。本机仍是包含打回项的测试版。' : '。') + '</p>' : '') +
+    (grouped && j.batch.recheck ? '<p class="small">已移除 ' + esc(j.batch.recheck.rejected.join("、")) +
+      '。保留项需在新测试版上重新实测并验收。</p>' : "") +
     (proof ? "" : requestDetails) +
     (j.needsDiagnosis ? '<p class="review-dependency">连续打回 '+esc(j.returnCount)+' 次，先进行只读根因复查。证据不足时暂停修改。</p>' :
       j.diagnosis ? fold("diagnosis","根因复查",[

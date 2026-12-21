@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 import time
 
 import installer
@@ -22,14 +23,70 @@ CALENDAR = frozenset({
 })
 
 
+SWIFT_TOKEN = re.compile(r'\s+|//[^\r\n]*|/\*|(?P<raw>\#*)(?P<quote>"""|")|\w+|.', re.DOTALL)
+BLOCK_DELIMITER = re.compile(r'/\*|\*/')
+
+
+def registered_cases(source):
+    """Read literal TestCase.run names, never evaluate Swift or match text in fixtures."""
+    previous = []
+    offset = 0
+    while offset < len(source):
+        token = SWIFT_TOKEN.match(source, offset)
+        value, offset = token[0], token.end()
+        if value.isspace() or value.startswith("//"):
+            continue
+        if value == "/*":
+            depth = 1
+            for delimiter in BLOCK_DELIMITER.finditer(source, offset):
+                depth += 1 if delimiter[0] == "/*" else -1
+                if not depth:
+                    offset = delimiter.end()
+                    break
+            else:
+                raise p.Invalid("Swift 测试文件的块注释未闭合")
+            continue
+        if token["quote"]:
+            # Skip quoted examples as a unit, including raw and multiline strings.
+            hashes = token["raw"]
+            end = token["quote"] + hashes
+            escape = "\\" + hashes
+            cursor = offset
+            while cursor < len(source) and not source.startswith(end, cursor):
+                cursor += len(escape)+1 if source.startswith(escape, cursor) else 1
+            check(cursor < len(source), "Swift 测试文件的字符串未闭合")
+            if previous == ["TestCase", ".", "run", "("]:
+                name = source[offset:cursor]
+                if re.match(r"N-\d+ ", name):
+                    if not hashes and "\\" in name:
+                        try:
+                            name = json.loads('"' + name + '"')
+                        except ValueError as error:
+                            raise p.Invalid("缺陷回归请使用固定的用例名，避免插值") from error
+                    yield name
+            offset = cursor + len(end)
+            value = "<string>"
+        previous = previous[-3:] + [value]
+
+
 def regressions(repo, base, sha):
     # Discover named tests in BOTH immutable trees. Removing or unregistering a
     # check from a candidate must not silently remove its requirement.
     names = set(CALENDAR)
+    # The normal command log is truncated. Read complete, immutable blobs only
+    # for Swift files with a ticket ID, not working copies or matching lines.
     for ref in {base, sha}:
-        lines = p.git(repo, "grep", "-h", "-E", r'TestCase\.run\("N-[0-9]+ ', ref, "--", "Tests",
-                      ok_codes=(0, 1))
-        names.update(re.findall(r'TestCase\.run\("(N-\d+ [^"\n]+)"', lines))
+        with tempfile.TemporaryFile() as paths:
+            p.git(repo, "grep", "-l", "-z", "-E", r"N-[0-9]+ ", ref, "--", "Tests/*.swift",
+                  ok_codes=(0, 1), dest=paths)
+            paths.seek(0)
+            blobs = paths.read().decode().split("\0")
+        for blob in filter(None, blobs):
+            with tempfile.TemporaryFile() as stream:
+                p.git(repo, "cat-file", "blob", blob, dest=stream)
+                check(stream.tell() <= 16*1024*1024, "Swift 回归文件过大，无法完整核验")
+                stream.seek(0)
+                names.update(registered_cases(stream.read().decode()))
     return sorted(names)
 
 
@@ -42,17 +99,49 @@ def software(j):
     return j.get("reviewPolicy") == 1 and j["kind"] in ("dev","nexus")
 
 
+PRESENTATION = re.compile(
+    r'图标|配色|颜色|字号|字体|字重|行高|间距|对齐|圆角|边框|排版|布局|样式|文案|宽度|高度|渐变|视觉|主题|'
+    r'\b(?:icon|color|font|layout|spacing|typography)\b', re.I)
+DATA_CHANGE = re.compile(
+    r'漏会|漏显|漏掉|丢失|缺失|漏[了发]?日程|未回复|待回复|跨日|跨天|周会|重复|去重|过滤|排序|'
+    r'日程.{0,5}(?:不展示|不显示|不见)|拉取|获取|读取|写入|解析|推送|创建日程|删除日程|邀请|数量不符|'
+    r'接入|对接|调用.{0,8}(?:接口|API)|同步(?:逻辑|数据|日程|结果|范围|丢失|异常|不全|延迟)|数据同步|恢复联网|重新同步|'
+    r'(?:修复|修正|优化|改进|调整).{0,12}同步(?!按钮|图标|样式|文案)|'
+    r'\b(?:sync|missing|duplicate|fetch|parse)\b', re.I)
+DATA_SOURCE = re.compile(
+    r'WeComCalendarClient|(?:Calendar|CalDAV|WeCom|Notion|Feishu|Lark|TickTick|Dida|Gmail|RSS)\w*'
+    r'(?:Client|Sync|Store|Parser|Service|Provider|Repository)|APIClient|WorkspaceCalendarEvent', re.I)
+RECOVERY = re.compile(r'授权失败|未连接|未授权|断开连接|离线|断网|失败恢复|无权限|连接失败|超时|无网络|网络异常')
+WECOM = re.compile(r'CalDAV|WeComCalendar|(?:企微|企业微信)\s*(?:的)?(?:日历|日程)', re.I)
+CLI_CALENDAR = re.compile(r'WeComCLICalendar|(?:企微|企业微信)(?:日程|日历)?\s*CLI\b|'
+                          r'(?:通过|使用|切换到|改用|仅用)\s*CLI\b|CLI\s*(?:读取|查询|日历|日程)', re.I)
+
+
 def runtime_kind(j):
     if not software(j):
         return ""
-    files = " ".join([*(j.get("files") or []), *(j.get("touches") or [])])
-    text = " ".join([j.get("title",""), j.get("request",""),
-                     *j.get("feedback",[]), *j.get("checks",[])])
-    # A generic area such as "api" may describe an internal module. Look for
-    # actual integrations or the planner's explicit real-source check.
-    if j["kind"] == "nexus" and re.search(r'caldav|WeComCalendarClient|企微日历|企业微信日历',text+" "+files,re.I):
-        if not re.search(r'CLI\b|授权失败|未连接|未授权|断开连接|离线|失败恢复|无权限',text,re.I):
-            return "caldav"
+    # Prefer the actual delta over the planner's estimate. A view named
+    # CalendarView and a reference to an offline edge case are not data sources.
+    files = " ".join(j.get("files") or j.get("touches") or [])
+    request = "。".join([j.get("request") or j.get("title",""), *j.get("feedback",[])])
+    steps = " ".join(j.get("checks",[]))
+    text = " ".join([j.get("title",""), request, steps])
+    source = bool(DATA_SOURCE.search(files))
+    data = bool(DATA_CHANGE.search(request))
+    explicit = "【实测】" in text
+    if PRESENTATION.search(request) and not (source or data or explicit or RECOVERY.search(request)):
+        return ""
+    if j["kind"] == "nexus" and WECOM.search(text+" "+files):
+        # Only a CLI-specific request or an exception-only scenario can omit
+        # the successful CalDAV snapshot. An extra recovery check cannot cancel it.
+        cli_only = (CLI_CALENDAR.search(request+" "+files) and
+                    not re.search(r'CalDAV|WeComCalendarClient',text+" "+files,re.I) and
+                    not any(WECOM.search(part) and DATA_CHANGE.search(part) and not CLI_CALENDAR.search(part)
+                            for part in re.split(r'[，。；、\n,]',request)))
+        if cli_only or (RECOVERY.search(request) and not data and
+                        not re.search(r'【实测】[^【]*?(?:逐场|条数|数量|拉取|正常同步)',steps)):
+            return "external"
+        return "caldav"
     if (j.get("area")=="日历" or re.search(
             r'【实测】|日历|日程|外部数据|第三方|接入.{0,8}接口|同步.{0,8}数据|企微|企业微信|飞书|滴答|联网|远端数据|'
             r'Calendar|CalDAV|WeCom|Notion|Lark|Feishu|Dida|TickTick|EventKit|'

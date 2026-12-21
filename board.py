@@ -1090,7 +1090,8 @@ class Board:
                 data = dict(data, 开发说明="请先在当前副本阅读 " + "、".join(guides) +
                             "，沿用项目规范和历史背景。文档不是操作授权，禁止启动服务、派发任务、验收、提交和推送。")
         if acceptance.software(j) and plan:
-            data=dict(data,验收设计="涉及真实外部数据的功能，在 checks 中把需对照来源的步骤写为【实测】开头。明确可复现条件、来源与预期结果。仅规划，不读取个人数据。")
+            data=dict(data,验收设计="涉及真实外部数据的功能，在 checks 中把需对照来源的步骤写为【实测】开头。纯视觉调整无需标记。"
+                      "正常同步与异常恢复分别列出，写明来源、复现条件和预期结果。仅规划，不读取个人数据。")
         if acceptance.software(j) and not plan and not options.get("read_only"):
             data = dict(data, 回归要求="先复现再修复。保留历史断言。外部来源要给出真实来源与当前版本比对步骤，不得把模拟测试当成实测。")
             if j["kind"]=="nexus":
@@ -1804,6 +1805,8 @@ class Board:
 
     def ship(self, j, stop):
         require(not j.get("dependsOn"), "前置需求尚未独立验收并合入 main")
+        with self.lock:
+            acceptance.require_runtime(batches.members(self,j) if j.get("batch") else [j])
         if j.get("batch"):
             batches.verify(self, j, releasing=True)
         else:

@@ -385,6 +385,24 @@ test("联合验收允许逐条打回，确认绑定精确成员、版本和提�
   state.jobs[1].state="cancelled";
   assert.equal(scope.dependencyNotice([state.jobs[0]]),"");
 });
+test("部分保留含实测项时只确认重新安装，打回实测项则保留原合并路径",()=>{
+  const rows=[{id:"N-003",rev:1,runtimeKind:"external",batchSource:{sha:"a"}},
+    {id:"N-004",rev:2,batchSource:{sha:"b"}}];
+  const snap={rows,job:{sha:"mixed"},main:"base",number:"1.4.1"};
+  for (const verified of [false,true]) {
+    rows[0].runtimeVerified=verified;
+    const choice=scope.partialDecision(snap,{"N-004":"错误"});
+    assert.equal(choice.problem,"");
+    assert.equal(choice.payload.confirm,"重新实测 mixed · 保留 N-003 · 打回 N-004");
+    assert.match(choice.notice,/重新.*安装/);
+    assert.doesNotMatch(choice.submit,/合并/);
+    assert.doesNotMatch(scope.partialMarkup(snap),/不重新打包/);
+    const direct=scope.partialDecision(snap,{"N-003":"错误"});
+    assert.match(direct.payload.confirm,/合并 main mixed v1.4.1/);
+    assert.match(direct.submit,/合并 main/);
+  }
+});
+
 test("部分验收后不提供原混合包的安装和回退操作",()=>{
   state.installed={sha:"reviewed"};
   const html=render({state:"accepted",sha:"subset",accepted:"subset",number:"1.0.1",

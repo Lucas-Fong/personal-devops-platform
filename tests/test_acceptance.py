@@ -189,6 +189,54 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(a.runtime_kind(dict(row,checks=["【实测】核对服务端和程序结果"])),"external")
         self.assertEqual(a.runtime_kind(dict(self.j,title="企微日历 CLI",request="通过企微日历 CLI 读取")),"external")
 
+    def test_presentation_recovery_and_real_calendar_data_are_distinct(self):
+        import acceptance as a
+        def kind(request, **fields):
+            row=dict(self.j, title=request, request=request, area="日历")
+            return a.runtime_kind(dict(row, **fields))
+        for text in ("只修改本地日历图标颜色","调整企微日历的字体和间距","日历入口按钮换图标","修复日历图标不显示"):
+            self.assertEqual(kind(text,files=["Sources/CalendarView.swift"]),"")
+        self.assertEqual(kind("调整日历图标", checks=["【实测】对照外部来源"]),"external")
+        self.assertEqual(kind("企微日历离线恢复，未授权时显示失败提示"),"external")
+        self.assertEqual(kind("企微日历 CLI 读取日程"),"external")
+        self.assertEqual(kind("调整日历布局，同时接入飞书数据"),"external")
+        self.assertEqual(kind("调整企微日历图标",files=["Sources/WeComCalendarClient.swift"]),"caldav")
+        for text in ("修复企微日历同步丢失的日程，并验证离线恢复",
+                     "修复企微日历同步，另检查离线恢复",
+                     "修复企微日历同步丢失的日程，CLI 保持不变",
+                     "修复企微日历同步丢失的日程，同时测试企微 CLI",
+                     "企微日历图标改色，同时修复未回复周会漏显示",
+                     "CalDAV 恢复联网后重新拉取日程"):
+            self.assertEqual(kind(text),"caldav",text)
+        self.assertEqual(kind("企微日历未回复日程不展示",feedback=["再验证授权失败和断开连接"]),"caldav")
+        self.assertEqual(kind("调整日历图标",feedback=["修复日程重复"]),"external")
+
+    def test_swift_registration_handles_layout_and_ignores_comments_and_strings(self):
+        import acceptance as a
+        repo=self.root/"history"
+        (repo/"Tests").mkdir(parents=True)
+        p.git(repo,"init","-qb","main")
+        case=repo/"Tests"/"calendar cases.swift"
+        case.write_text('''// TestCase.run("N-800 注释") {}
+        /* nested /* comment */ TestCase.run("N-801 块注释") {} */
+        let example = #"TestCase.run("N-802 字符串") {}"#
+        let fixture = """
+        TestCase.run("N-803 文本") {}
+        """
+        TestCase
+            .run( /* 说明 */
+                "N-804 多行登记"
+            ) {}
+        TestCase.run("N-805 https://host/path") {}
+        ''')
+        p.git(repo,"add","Tests")
+        p.commit(repo,"baseline")
+        case.write_text('TestCase.run(\n"N-806 新用例"\n) {}')
+        p.git(repo,"add","Tests")
+        p.commit(repo,"candidate")
+        self.assertEqual(set(a.regressions(repo,"HEAD^","HEAD"))-a.CALENDAR,
+                         {"N-804 多行登记","N-805 https://host/path","N-806 新用例"})
+
     def test_repeated_swift_repair_needs_its_own_case(self):
         j=self.j
         self.b.linked=True

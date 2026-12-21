@@ -31,7 +31,7 @@ def leader(j):
 def members(b, j):
     batch = j["batch"]
     ids = batch["ids"]
-    minimum = 1 if j["kind"] == "nexus" and batch.get("partial") else 2
+    minimum = 1 if j["kind"] == "nexus" and (batch.get("partial") or batch.get("recheck")) else 2
     require(len(set(ids)) == len(ids) >= minimum and j["id"] in ids)
     rows = [b.jobs.get(key) for key in ids]
     generic = j["kind"] == "dev" and j.get("workflow",{}).get("joint")
@@ -204,6 +204,10 @@ def cleared():
 def start(b, rows, manual=False, requested=False):
     ids = [x["id"] for x in rows]
     batch = dict(key=uuid.uuid4().hex, ids=ids, manual=manual)
+    # A retained subset may have just one member. Keep the subset on a main update.
+    old = rows[0].get("batch") or {}
+    if old.get("recheck") and old["ids"] == ids:
+        batch["recheck"] = old["recheck"]
     generic = rows[0]["kind"] == "dev"
     with transaction(b, rows):
         for x in rows:
@@ -326,23 +330,25 @@ def _selection(b, data, *, committing=False):
             and all(isinstance(text,str) and 0 < len(text.strip()) <= 8000 for text in feedback.values()),
             "请保留至少一个通过项，并逐项填写打回原因")
     keep = [x for x in rows if x["id"] not in feedback]
-    acceptance.require_runtime(keep)
+    recheck = any(acceptance.runtime_kind(x) for x in keep)
     rejected = [x["id"] for x in rows if x["id"] in feedback]
     for x in keep:
         parent = b.dependency(x)
         if parent:
             raise p.Invalid(x["id"] + " 依赖 " + parent["id"] + "，请先处理前置需求，未提交本次验收")
     number = release.next_version(b.revision)
-    confirm = "合并 main " + job["sha"] + " v" + number + " · 通过 " + "、".join(x["id"] for x in keep)
+    confirm = ("重新实测 " + job["sha"] + " · 保留 " if recheck else
+               "合并 main " + job["sha"] + " v" + number + " · 通过 ")
+    confirm += "、".join(x["id"] for x in keep)
     require(number and data.get("confirm") == confirm + " · 打回 " + "、".join(rejected),
-            "请在本机确认通过项、打回项和版本号")
+            "保留项需要重新实测，请刷新后确认重新安装" if recheck else "请在本机确认通过项、打回项和版本号")
     require(lead["passed"] and lead["sha"] == lead.get("testedSHA") == b.local.get("sha")
             and b.local.get("job") == lead["id"] and lead.get("checksum") == b.local.get("hash")
             and lead.get("artifact") and Path(lead["artifact"]).is_dir() and lead.get("checksum")
             and (not committing or p.verify(b.target) == lead["checksum"]), "本机安装版或验收记录已变化，请重新核对")
     if committing:
         verify(b, lead)
-    return rows, keep, rejected, number
+    return rows, keep, rejected, number, recheck
 
 
 def _selected_tree(src, dest, base, reviewed, ids, approved, key):
@@ -370,7 +376,7 @@ def _selected_tree(src, dest, base, reviewed, ids, approved, key):
 def accept_part(b, data):
     """Prepare an isolated subset without holding the scheduler lock, then commit both decisions together."""
     with b.lock:
-        rows, keep, rejected, number = _selection(b, data)
+        rows, keep, rejected, number, recheck = _selection(b, data)
         lead = rows[0]
         base, reviewed = lead["base"], lead["sha"]
         src = folder(b, lead)
@@ -384,13 +390,18 @@ def accept_part(b, data):
         work = Path(td)/"Nexus"
         head = _selected_tree(src, work, base, reviewed, ids, approved, key)
         with b.lock:
-            rows, keep, rejected, number = _selection(b, data, committing=True)
+            rows, keep, rejected, number, recheck = _selection(b, data, committing=True)
             # Dropped requirements can contain tests of their own. Compare against
             # the independently tested survivors, not the former mixed bundle.
             floor = max((x["batchSource"].get("passed") or 0 for x in keep), default=0) or rows[0]["passed"]
-            batch["partial"] = dict(reviewed=reviewed, originalKey=data["batchKey"], rejected=rejected,
-                                    selected=[[x["id"],x["batchSource"]["sha"]] for x in keep],
-                                    base=base, candidate=head, number=number, minimum=floor)
+            if recheck:
+                # A new tree needs its own installation, evidence and local consent.
+                # Use the regular review path, never the pre-approved release path.
+                batch["recheck"] = dict(reviewed=reviewed, rejected=rejected)
+            else:
+                batch["partial"] = dict(reviewed=reviewed, originalKey=data["batchKey"], rejected=rejected,
+                                        selected=[[x["id"],x["batchSource"]["sha"]] for x in keep],
+                                        base=base, candidate=head, number=number, minimum=floor)
             work.rename(dest)
             try:
                 with transaction(b, rows):
@@ -406,6 +417,10 @@ def accept_part(b, data):
                                           context=b.context(x["project"]))
                             b._record(x, "ready", "部分验收 · 已打回修改 · " + reason[:300],
                                       origin="local", operation="partialAccept", **fields)
+                        elif recheck:
+                            b._record(x, "verify", "已移除 " + "、".join(rejected) + "，重新测试并安装后请实测验收",
+                                      origin="local", operation="partialRecheck", batch=batch, sha=head,
+                                      installedAt=0, regressionCount=0, reviewToken=None, **fields)
                         else:
                             fields.update(batch=batch, sha=head, accepted=head, number=number, batchAccepted=key)
                             b._record(x, "release", "部分验收 · " + "、".join(approved) + " 复测后合并 main · 打回 " +
@@ -414,4 +429,8 @@ def accept_part(b, data):
             except BaseException:
                 dest.rename(work)
                 raise
+            if recheck:
+                b.sync_requested = True
+                b.wake.set()
+                return dict(retained=approved, rejected=rejected)
     return dict(approved=approved, rejected=rejected)
