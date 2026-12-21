@@ -453,6 +453,21 @@ class BatchReview(unittest.TestCase):
         self.b.update(a, "releasing", "复测")
         self.b.execute(a, "releasing", self.stop)
 
+    def test_partial_acceptance_proof_only_for_kept_members(self):
+        a,z=rows=self.joint_review()
+        a["area"]="日历"
+        a["returnCount"]=1
+        with self.assertRaisesRegex(p.Invalid,"实测"):
+            self.cmd(a,"partialAccept",**self.decision(rows,z))
+        with self.assertRaisesRegex(p.Invalid,"实测"):
+            self.cmd(a,"accept",confirm="invalid")
+        with patch.object(p,"verify",return_value="joint"):
+            self.cmd(a,"partialAccept",**self.decision(rows,a))
+        self.assertTrue(a["needsDiagnosis"])
+        self.assertEqual(a["returnCount"],2)
+        self.assertFalse(z.get("needsDiagnosis"))
+        self.assertEqual(z["state"],"release")
+
     def test_partial_five_to_four_one_release_no_package(self):
         b = self.b
         rows = self.joint_review(5)

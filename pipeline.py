@@ -275,7 +275,7 @@ def swift_flags(jobs):
     return ["--disable-sandbox", "-j", str(jobs)]
 
 
-def test_build(root, *, runner=None, on_built=None, progress=None, jobs=4, **opts):
+def test_build(root, *, runner=None, on_built=None, progress=None, jobs=4, required=(), **opts):
     if progress:
         opts["observe"] = TestProgress(progress).read
         progress("test" if runner else "compile", 0, 0)
@@ -293,6 +293,10 @@ def test_build(root, *, runner=None, on_built=None, progress=None, jobs=4, **opt
     passed = sum(line.startswith("PASS: ") for line in out.splitlines())
     if not passed or "FAIL: " in out:
         raise Invalid("测试程序没有返回有效的通过记录")
+    names = {line[6:] for line in out.splitlines() if line.startswith("PASS: ")}
+    missing = sorted(set(required) - names)
+    if missing:
+        raise Invalid("FAIL: 缺少历史回归用例的通过记录 · " + "、".join(missing[:6])[:800])
     return passed
 
 

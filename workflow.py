@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import uuid
 
+import acceptance
 import integration
 import pipeline as p
 import project_setup as setup
@@ -170,7 +171,8 @@ def plan(b,j,stop):
             p.git(work,"merge","--ff-only",old["sha"])
             sha, files, stat = old["sha"],j["files"],j["stat"]
         import merge_queue as lane
-        carry_ok = (lane.platform(b,j) and j.get("carryApproval")==old["sha"] and not j.get("stopRequested")
+        carry_ok = (lane.platform(b,j) and not acceptance.runtime_kind(j)
+                    and j.get("carryApproval")==old["sha"] and not j.get("stopRequested")
                     and not j["workflow"].get("tag") and lane.patch_matches(work,base,sha,old))
         b.update(j,"verify","已迁移，等待核对新版本",sha=sha,files=files,stat=stat,carry=None,
                  carryApproval=sha if carry_ok else "",needsRecheck=not carry_ok)

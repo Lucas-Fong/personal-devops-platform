@@ -1089,6 +1089,8 @@ function reviewCard(j) {
     '<span class="small">' + esc(allProjects ? projectFor(j.project).name : j.area) +
     '</span><span class="spacer"></span><small>' + time(j.updated) + '</small></div>' +
     '<h3>' + title + '</h3>' + evidenceLine(j) + dependencyNotice(j.batch ? batchJobs(j) : [j]) +
+    ((j.batch ? batchJobs(j) : [j]).some(x=>x.runtimeKind&&!x.runtimeVerified) ?
+      '<p class="review-dependency">待核对真实数据</p>' : '') +
     (photos ? '<div class="review-thumbs" aria-label="本机验收截图">' + photos + '</div>' : '') +
     '<div class="review-foot"><span class="small">' +
     (shots.length ? shots.length + " 张验收截图 · 点击放大" : "本轮暂无验收截图，可打开本机应用查看") +
@@ -1114,7 +1116,8 @@ function partialDecision(snapshot, returns) {
   const blocked = keep.find(x => x.dependsOn && state.jobs.find(j => j.id === x.dependsOn)?.state !== "published");
   const overlap = keep.find(x => back.some(y => y.files?.some(f => x.files?.includes(f))));
   const shared = overlap && back.find(y => y.files?.some(f => overlap.files.includes(f)));
-  const problem = blocked ? blocked.id + " 依赖 " + blocked.dependsOn + "，前置需求尚未合入，不能单独通过。" :
+  const missing = keep.find(x=>x.runtimeKind && !x.runtimeVerified);
+  const problem = missing ? missing.id + " 尚未实测，请先核对或将它打回。" : blocked ? blocked.id + " 依赖 " + blocked.dependsOn + "，前置需求尚未合入，不能单独通过。" :
     !back.length ? "请选择需要打回的需求。" : !keep.length ? "至少保留一项通过的需求。" :
     back.some(x => !returns[x.id].trim()) ? "请填写每项打回原因。" : "";
   const caution = shared ? overlap.id + " 和 " + shared.id + " 改了同一文件，请确认可以分开使用。若有冲突会停止合并。" : "";
@@ -1918,6 +1921,30 @@ function deliveryConfirmation(j) {
   const o=j.workflow;
   return [o.delivery,j.sha||j.id,o.delivery==="github"?j.destination:"",o.tag?"v"+j.number:"",j.batch?.ids.join("、")].filter(Boolean).join(" ");
 }
+function runtimePanel(row, grouped) {
+  if (!row.runtimeKind) return "";
+  const heading = grouped ? esc(row.id) + " · " : "";
+  if (row.runtimeVerified) {
+    const label = {installed:"安装版已运行，人工比对一致",calendar:"安装版、同步快照与人工比对一致",
+      manual:"项目版本已核对，人工比对一致",demo:"演练记录，未验证真实应用"};
+    return '<p class="verified-source">' + heading + (state.demo && row.kind==="nexus" ? "已演练" : "已实测") +
+      " · " + (label[row.runtimeProof?.mode] || "结果一致") + '</p>';
+  }
+  const calendar = row.runtimeKind==="caldav";
+  const guide = calendar ? "在企微和 Nexus 选择相同日历，刷新后比较今天起 7 天未结束的日程数。滚动查看周会，逐场核对时间、未回复状态及重启后的结果。"
+    : "使用真实来源和当前版本，按验收步骤重现同一场景。分别填写可比较的数量或状态，不要填账号、密钥或原文。";
+  const action = state.demo && row.kind==="nexus" ? "演练比对" : "核对并记录实测";
+  const input = calendar ? ' inputmode="numeric" placeholder="条数"' : ' placeholder="数量或状态"';
+  return '<section class="runtime-check" data-evidence="'+esc(row.id)+'"><h4>'+heading+
+    (calendar?"企微日历实测":"真实数据实测")+'</h4><p>'+guide+'</p>'+
+    '<div class="runtime-fields">'+["真实来源",row.kind==="nexus"?"Nexus 安装版":"本次运行"].map((label,i)=>
+      '<label>'+label+'<input class="field" autocomplete="off" maxlength="100" data-result="'+i+'"'+input+'></label>'
+    ).join("")+'</div><label class="runtime-confirm"><input type="checkbox">已运行当前版本并核对关键场景</label>'+
+    '<button class="btn" type="button" data-do="runtimeCheck">'+action+'</button>'+
+    '<small>'+(state.demo && row.kind==="nexus"?"演练环境不读取安装版。":
+       calendar?"只读本机同步快照的条数和时间，不保存日程正文。":"仅记录比对结果和版本，不保存输入。")+
+    '</small><p class="runtime-error" role="alert" hidden></p></section>';
+}
 function renderDetail(force = false) {
   const j = activeJob();
   if (!j) return $("detail").close();
@@ -1936,7 +1963,10 @@ function renderDetail(force = false) {
   const join = j.canBatch && prior?.canBatch && prior.sha === state.installed?.sha;
   const included = !grouped && nexus && j.autoRebases && s === "review" ? state.jobs.filter(x =>
     x.kind === "nexus" && x.state === "published" && x.releaseSHA === j.base && x.updated >= j.created) : [];
+  const reviewed = grouped ? group : [j];
+  const waitingRuntime = reviewed.some(x=>x.runtimeKind && !x.runtimeVerified);
   const signature = [
+    reviewed.map(x=>x.rev).join(","),
     projectPeers(j).map(x=>x.id+"@"+x.rev).join(","), j.waitingReview && JSON.stringify(state.reviewPrep),
     j.mergePosition, JSON.stringify(j.mainCheck), proof?.id, proof?.reviewShots?.map(shot=>shot.id).join(","), j.id, j.rev, j.committing, j.chatError, j.chatPending?.length, j.conversation?.id,
     j.taskDir, j.link?.page, j.export, project.binding?.enabled, state.main, state.nextVersion, state.issue, state.installed?.sha,
@@ -1961,7 +1991,8 @@ function renderDetail(force = false) {
     prompt + '" placeholder="' + (tracking ? "写下最新进展或交付说明" : s === "waiting" ? "在这里回答上面的问题" : "写下补充说明或修改要求") +
     (uploads ? "，也可拖入文件或粘贴截图…" : "…") + '">' + esc(field?.value || "") +
     '</textarea><div id="feedback-files" aria-live="polite" hidden></div>' +
-    actions((uploads?.choose("feedback") || "") + (tracking
+    actions((uploads?.choose("feedback") || "") +
+      (j.reviewPolicy && s==="review" ? btn("supplement",grouped?"拆分并补充要求":"仅补充要求","flat") : "") + (tracking
       ? btn("note", "记录进展") + btn("deliver","提交验收","primary")
       : btn("feedback", grouped ? "拆分并退回 " + j.id : feedback ? "打回修改" : "补充并继续", s === "waiting" ? "primary" : ""))) + "</div>" : "";
 
@@ -2038,6 +2069,8 @@ function renderDetail(force = false) {
       title="联合验收 · "+group.length+" 项需求";
       body+=group.map(x=>section(esc(x.id+" "+x.title),list(x.checks)||"<p>"+esc(x.summary)+"</p>")).join("");
     } else body += j.checks.length ? list(j.checks) : "<p>请检查交付内容，确认是否满足需求。</p>";
+    if (j.regressionCount) body += '<p class="verified-source">含 '+esc(j.regressionCount)+' 项历史回归用例，均已通过</p>';
+    body += reviewed.map(x=>runtimePanel(x,grouped)).join("");
     if (nexus && !state.demo) {
       const number = j.releaseSHA ? j.number : state.nextVersion;
       if (number && !state.issue) {
@@ -2045,7 +2078,7 @@ function renderDetail(force = false) {
           '复测，通过后推送至 GitHub main 并创建标签 <b>v' + esc(number) + '</b>。</p>';
         if (grouped && proof && group.length >= 2 && group.every(x => x.batchSource?.sha))
           controls += btn("partialReview", "部分验收");
-        controls += btn("accept", grouped ? "全部通过并合并 main" : "验收通过并合并 main", "primary", "check");
+        if (!waitingRuntime) controls += btn("accept", grouped ? "全部通过并合并 main" : "验收通过并合并 main", "primary", "check");
       } else {
         body += '<p>暂时无法确定正式版本号，请先同步 main。</p>';
         controls += btn("sync", "同步 main", "primary", "refresh");
@@ -2064,7 +2097,7 @@ function renderDetail(force = false) {
       const peers=projectPeers(j);
       if(peers.length) more+=btn("joinProject","与 "+peers.map(x=>x.id).join("、")+" 联合验收","","box");
       const label=grouped?"全部验收通过":"验收通过";
-      controls += btn("accept", j.mergeQueue?label+"并排队合并":j.workflow?.delivery==="github"?label+"并推送 main":label,
+      if (!waitingRuntime) controls += btn("accept", j.mergeQueue?label+"并排队合并":j.workflow?.delivery==="github"?label+"并推送 main":label,
         j.mergeQueue && j.mainCheck?.stale?"":"primary", "check");
     }
   } else if (s === "accepted") {
@@ -2201,7 +2234,11 @@ function renderDetail(force = false) {
       '</div>' : "") +
     groupNav + (partial ? '<p class="small">已打回 ' + esc(partial.rejected.join("、")) +
       (state.installed?.sha === partial.reviewed ? '。本机仍是包含打回项的测试版。' : '。') + '</p>' : '') +
-    (proof ? "" : requestDetails) + '</div>' +
+    (proof ? "" : requestDetails) +
+    (j.needsDiagnosis ? '<p class="review-dependency">连续打回 '+esc(j.returnCount)+' 次，先进行只读根因复查。证据不足时暂停修改。</p>' :
+      j.diagnosis ? fold("diagnosis","根因复查",[
+        ["涉及文件","file"],["代码证据","evidence"],["根因判断","cause"],["前次遗漏","priorGap"],["回归用例","regression"]
+      ].map(([label,key])=>'<h4>'+label+'</h4><p>'+esc(j.diagnosis[key])+'</p>').join("")) : "") + '</div>' +
     (proof ? '' : '<section class="progress-block"><div class="row"><h3>当前进度</h3><span class="spacer"></span><small>' +
     (active(s) || s === "release" ? since(j) : time(j.updated) + " 更新") + '</small></div>' +
     stageTrack(j) + '<p class="progress-line">' + esc(progress) + '</p>' +
@@ -2555,6 +2592,19 @@ document.addEventListener("click", async (e) => {
     case "prepare":
       prepare(j);
       break;
+    case "runtimeCheck": {
+      const section = el.closest("[data-evidence]");
+      const item = state.jobs.find(x=>x.id===section.dataset.evidence);
+      const [expected,observed] = [...section.querySelectorAll("[data-result]")].map(x=>x.value.trim());
+      const checked = section.querySelector('input[type="checkbox"]').checked;
+      const error = section.querySelector(".runtime-error");
+      error.textContent = !expected || !observed ? "请填写两侧结果。" :
+        expected!==observed ? "两侧结果不一致，请核对或打回修改。" : !checked ? "请先实际运行并核对关键场景。" : "";
+      error.hidden = !error.textContent;
+      if (error.hidden && item && await post("runtimeCheck",{sha:item.sha,expected,observed,checked},item))
+        toast(state.demo && item.kind==="nexus"?"演练完成，未验证安装版":"实测记录已保存，仍需确认验收");
+      break;
+    }
     case "partialReview":
       openPartial(j);
       break;
@@ -2695,6 +2745,7 @@ document.addEventListener("click", async (e) => {
       break;
     case "deliver":
     case "note":
+    case "supplement":
     case "feedback": {
       const text = $("feedback").value.trim();
       const files = intake.batch("feedback");
@@ -2702,7 +2753,8 @@ document.addEventListener("click", async (e) => {
         $("feedback").focus();
         return;
       }
-      if (await post(op, { text }, j, files)) {
+      const extra = op==="supplement" ? {text,supplement:true} : {text};
+      if (await post(op==="supplement"?"feedback":op, extra, j, files)) {
         files.clear();
         if (current === j.id && $("feedback")?.value.trim() === text) $("feedback").value = "";
         toast(op === "deliver" ? "已提交验收" : op === "note" ? "进展已保存" : "反馈已追加到原需求");

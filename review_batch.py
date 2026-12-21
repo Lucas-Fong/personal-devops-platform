@@ -7,6 +7,7 @@ import re
 import tempfile
 import uuid
 
+import acceptance
 import integration
 import release
 import pipeline as p
@@ -206,7 +207,7 @@ def start(b, rows, manual=False, requested=False):
     generic = rows[0]["kind"] == "dev"
     with transaction(b, rows):
         for x in rows:
-            pin = x.get("batchSource") or {k:x.get(k) for k in ("sha","base","generation","version","branch","passed","testedSHA","runnerStamp")}
+            pin = x.get("batchSource") or {k:x.get(k) for k in ("sha","base","generation","version","branch","passed","testedSHA","runnerStamp","regressionCount")}
             b._record(x, "verify", "联合验收 · " + "、".join(ids) + " · 等待合并到本地测试版",
                       origin="local" if manual or requested else "auto", operation="prepareReview" if requested else "batchReview",
                       batch=batch, batchSource=pin, base=x["base"] if generic else b.main,
@@ -228,7 +229,8 @@ def split(b, j, message, origin="local", *, stale=False):
             fields = cleared()
             tested = x["kind"]=="nexus" and pin.get("passed") and pin.get("testedSHA") == pin["sha"]
             if tested:
-                fields.update(passed=pin["passed"], testedSHA=pin["sha"], runnerStamp=pin.get("runnerStamp"))
+                fields.update(passed=pin["passed"], testedSHA=pin["sha"], runnerStamp=pin.get("runnerStamp"),
+                              regressionCount=pin.get("regressionCount",0))
             b._record(x, "packready" if tested else "verify", message, origin=origin, operation="splitReview",
                       batch=None, batchSource=None, separateReview=not stale,
                       sha=pin["sha"], base=pin["base"], version=pin["version"], **fields)
@@ -324,6 +326,7 @@ def _selection(b, data, *, committing=False):
             and all(isinstance(text,str) and 0 < len(text.strip()) <= 8000 for text in feedback.values()),
             "请保留至少一个通过项，并逐项填写打回原因")
     keep = [x for x in rows if x["id"] not in feedback]
+    acceptance.require_runtime(keep)
     rejected = [x["id"] for x in rows if x["id"] in feedback]
     for x in keep:
         parent = b.dependency(x)
@@ -396,6 +399,7 @@ def accept_part(b, data):
                         if x["id"] in rejected:
                             pin = x["batchSource"]
                             reason = data["returns"][x["id"]].strip()
+                            fields.update(acceptance.returned(x))
                             fields.update(batch=None, batchSource=None, sha=pin["sha"], base=pin["base"],
                                           version=pin["version"], separateReview=False, question="", fixes=0,
                                           fixStages=[], manualRepair=False, feedback=x["feedback"] + [reason],

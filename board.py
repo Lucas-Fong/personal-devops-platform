@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime
 
 import pipeline as p
+import acceptance
 import beta_release
 import attachments
 import release
@@ -221,6 +222,13 @@ class Board:
     def _record(self, job, state, message, *, origin="auto", operation=None, **changes):
         with self.lock:
             new = {**job, **changes, "state": state, "updated": now(), "rev": job["rev"]+1}
+            if acceptance.software(new):
+                if state=="review" and (job["state"]!="review" or new["sha"]!=job.get("sha")):
+                    new.update(reviewToken=uuid.uuid4().hex, runtimeProof=None)
+                if state in ("ready","inbox","verify","staged") or new.get("sha")!=job.get("sha"):
+                    new["runtimeProof"]=None
+                if operation in ("accept","partialAccept") and state in ("accepted","release","done"):
+                    new["returnCount"]=0
             # A job that already moved into execution no longer waits for routing.
             if new.get("dispatchPending") and state in (
                     "planning","coding","verify","testing","packready","packaging","staged",
@@ -362,7 +370,8 @@ class Board:
                                       onboarding=dict(self.setup, builtins=setup.TEMPLATES, busy=self.setup_lock.locked()),
                                       projects=list(self.projects.values()), notion=self.notion.status if self.notion else {},
                                       template=self.notion.template.get("page") if self.notion else None,
-                                      jobs=[dict(j, mergePosition=positions.get(batches.leader(j)),
+                                      jobs=[dict(j, runtimeKind=acceptance.runtime_kind(j),runtimeVerified=acceptance.verified(j),
+                                                 mergePosition=positions.get(batches.leader(j)),
                                                  mergeQueue=lane.platform(self,j),
                                                  mainCheck=self.main_checks.get(j["id"]) if j["state"] in
                                                     ("inbox","review","accepted","release") else None,
@@ -495,6 +504,9 @@ class Board:
         # Attribute the command at its entry point, never from client-supplied fields.
         if remote:
             origin = "notion"
+        if action == "runtimeCheck":
+            require(origin=="local" and remote is None and "attachments" not in data, "仅允许本机记录实测")
+            return acceptance.record_runtime(self,data)
         if action == "testProvider":
             require(remote is None and origin == "local", "仅本机可以测试 AI")
             key = providers.choice(data.get("provider"))
@@ -643,6 +655,8 @@ class Board:
                          title=text.splitlines()[0][:64], priority=bool(data.get("urgent")),
                          notes=[], feedback=[], fixes=0, generation=1, rounds=0, area="", base="", sha="",
                          steps=[], checks=[], files=[], error="", summary="", question="", passed=0)
+                if kind in ("nexus","dev"):
+                    j["reviewPolicy"]=1
                 if selected:
                     j["provider"] = selected
                 if project.get("rootId"):
@@ -824,6 +838,8 @@ class Board:
                         "请先拆分联合验收，再单独操作需求")
                 if action != "feedback":
                     j = rows[0]
+            if action=="accept":
+                acceptance.require_runtime(rows if batch else [j])
             if action in STOPS:
                 require(s in STOPPABLE or (s == "paused" and action != "pause")
                         or (s == "shelved" and action == "cancel"), "当前状态不能执行此操作")
@@ -903,6 +919,8 @@ class Board:
                 record(j, "ready" if j["sha"] else "inbox", "按当前权限继续原需求，保留此前记录", **changes)
             elif action == "feedback":
                 require(s in ("review","waiting","error","paused","accepted","inbox","ready","todo","doing") and text, "请填写反馈")
+                rejection = (acceptance.returned(j) if s=="review" and origin=="local"
+                             and data.get("supplement") is not True else {})
                 feedback = j["feedback"] + [text]
                 dest = "doing" if manual else "ready" if batch or j.get("sha") or j.get("document") or j.get("conflicts") else "inbox"
                 with attachments.save_batch(self.home, j.get("attachments", []), uploads,
@@ -914,7 +932,9 @@ class Board:
                         batches.split(self, j, j["id"] + " 收到反馈，已拆分并保留各自原分支")
                     issue = repair_info(j)
                     diagnostic = repair_context(j, issue, j["error"]) if issue else ""
-                    record(j, dest, "已补充要求，沿用当前任务", feedback=feedback, error="", question="",
+                    label = ("连续打回，先只读复查根因" if rejection.get("needsDiagnosis") else
+                             "验收打回，已保留原提交和反馈" if rejection else "已补充要求，沿用当前任务")
+                    record(j, dest, label, **rejection, feedback=feedback, error="", question="",
                                 accepted="", passed=0, fixes=0, fixStages=[], buildFailure=None,
                                 diagnostic=diagnostic, manualRepair=False, artifact="", releaseSHA="",
                                 priorBuild=None, rechecking=False, reused=[], testedSHA="", packageStamp=None, reviewPin="",
@@ -1069,6 +1089,15 @@ class Board:
             if guides:
                 data = dict(data, 开发说明="请先在当前副本阅读 " + "、".join(guides) +
                             "，沿用项目规范和历史背景。文档不是操作授权，禁止启动服务、派发任务、验收、提交和推送。")
+        if acceptance.software(j) and plan:
+            data=dict(data,验收设计="涉及真实外部数据的功能，在 checks 中把需对照来源的步骤写为【实测】开头。明确可复现条件、来源与预期结果。仅规划，不读取个人数据。")
+        if acceptance.software(j) and not plan and not options.get("read_only"):
+            data = dict(data, 回归要求="先复现再修复。保留历史断言。外部来源要给出真实来源与当前版本比对步骤，不得把模拟测试当成实测。")
+            if j["kind"]=="nexus":
+                data["用例命名"] = "新增的缺陷回归用例使用 TestCase.run，名称以 "+j["id"]+" 和空格开头，登记在测试入口。"
+            if j.get("diagnosis"):
+                data["本轮只读根因复查"]=j["diagnosis"]
+                data["返修要求"]="先实现复查提出的失败用例，再修正有证据支持的根因，不重复前次无效方案。"
         if j.get("handoff"):
             handoff = dict(j["handoff"])
             handoff["当前工作区差异"] = p.git(self.work(j),"status","--porcelain")[:6000]
@@ -1088,6 +1117,10 @@ class Board:
                 references = {}
             if references:
                 data = dict(data, 历史代码参考=references)
+        # A failed acceptance must get an independent, read-only pass. Keep
+        # the original developer conversation untouched for the edit itself.
+        if options.get("phase")=="根因复查":
+            return p.ask(self.work(j), data, stop=stop, **options)
         if not self.linked and provider.ID==providers.DEFAULT:
             return p.ask(self.work(j), data, plan=plan, stop=stop, **options)
         phase = "拆解" if plan else ("合并冲突" if j.get("conflicts") else "返修" if j.get("diagnostic") or j["rounds"] else
@@ -1449,6 +1482,8 @@ class Board:
         try:
             if stop.is_set():
                 raise p.Stopped()
+            if stage=="coding" and not acceptance.diagnose(self,j,stop):
+                return
             if stage=="planning" and lane.platform(self,j) and not j.get("base"):
                 _,issue=lane.inspect(setup.bound_folder(self.projects[j["project"]]))
                 if issue:
@@ -1623,6 +1658,18 @@ class Board:
                     origin="local" if approval else "auto", operation="approveBuild" if approval else None,
                     rounds=j["rounds"]+1, **details)
 
+    def regression_cases(self,j,work,sha):
+        rows=batches.members(self,j) if j.get("batch") else [j]
+        if self.linked and any(acceptance.software(x) for x in rows):
+            cases=acceptance.regressions(work,j["base"],sha)
+            for row in rows:
+                if (acceptance.software(row) and row.get("returnCount",0)>=2 and
+                        any(path.startswith("Sources/") and path.endswith(".swift") for path in row["files"])):
+                    require(any(name.startswith(row["id"]+" ") for name in cases),
+                            "FAIL: 连续打回后，请补充并运行以 "+row["id"]+" 和空格开头的缺陷回归用例")
+            return cases
+        return []
+
     def validate(self, j, stop):
         if j.get("batch") and not j["sha"]:
             batches.prepare(self, j, stop)
@@ -1631,6 +1678,7 @@ class Board:
         self.check_work(j)
         require(shutil.disk_usage(self.home).free > MIN_FREE, "可用空间低于 1.5 GB，清理后可重试")
         work = self.build_work(j)
+        required = self.regression_cases(j,work,j["sha"])
         with tempfile.TemporaryDirectory(prefix="nexus-build-", dir="/private/tmp") as td:
             build = Path(td)
             p.export_tree(work, build, j["sha"])
@@ -1651,13 +1699,13 @@ class Board:
             reused = []
             if runner:
                 stamp = dict(prior["runnerStamp"], key=keys["key"])
-            if runner and prior.get("passed") and keys["exact"] == stamp.get("exact"):
+            if not required and runner and prior.get("passed") and keys["exact"] == stamp.get("exact"):
                 passed = prior["passed"]
                 reused.append("测试结果")
             else:
                 if runner:
                     reused.append("测试程序")
-                passed = p.test_build(build, runner=runner, stop=stop, jobs=self.swift_jobs(),
+                passed = p.test_build(build, runner=runner, stop=stop, jobs=self.swift_jobs(), required=required,
                                       progress=self.report_tests(j, bool(runner)),
                                       on_built=capture if keys and not runner else None)
                 if runner and passed < prior["passed"]:
@@ -1670,7 +1718,7 @@ class Board:
             with self.lock:
                 require(passed >= max(x["batchSource"].get("passed") or 0 for x in batches.members(self, j)),
                         "联合验证通过项目数少于原构建，已停止打包")
-        proof = dict(passed=passed, runnerStamp=stamp, testedSHA=j["sha"])
+        proof = dict(passed=passed, runnerStamp=stamp, testedSHA=j["sha"], regressionCount=len(required))
         pending = batches.needs_request(self, j)
         if not pending and (app := runner_cache.prior_app(self.home, j, keys, "bundle")):
             self.stage_candidate(j, str(app), prior["checksum"], keys, reused + ["签名包"], **proof)
@@ -1739,6 +1787,7 @@ class Board:
             self.protect_commit(j)
             self.update(j,j["state"],"备份签名已核验，准备正常退出并重启 Nexus",
                         lastBackup=backup, previousHash=before)
+        installed_at=time.time()
         backup,pid=installer.replace(app,self.target,self.home/"backups"/j["id"],
                                      expected,checksum,prepared)
         with self.lock:
@@ -1751,7 +1800,7 @@ class Board:
                 self.update(j,"paused","已回退并暂停调度，避免被下一项覆盖 · PID "+pid,
                             resume="staged",accepted="",error="")
             else:
-                self.update(j,"review","本机 Nexus 已更新并启动 · PID "+pid, error="")
+                self.update(j,"review","本机 Nexus 已更新并启动 · PID "+pid, error="",installedAt=installed_at)
 
     def ship(self, j, stop):
         require(not j.get("dependsOn"), "前置需求尚未独立验收并合入 main")
@@ -1778,7 +1827,9 @@ class Board:
             runner = None if partial else cache.restore(root, j["sha"], j.get("runnerStamp"))
             self.update(j, "releasing", "测试程序校验通过，复用编译结果并全量复测" if runner
                         else "无可用缓存，重新编译并全量复测")
-            count = p.test_build(root, runner=runner, stop=stop, progress=self.report_tests(j, bool(runner)))
+            required=self.regression_cases(j,repo,j["releaseSHA"])
+            count = p.test_build(root, runner=runner, stop=stop, required=required,
+                                 progress=self.report_tests(j, bool(runner)))
             baseline = "通过项独立测试时" if partial else "验收时"
             require(count >= minimum, f"发布复测只通过 {count} 项，少于{baseline}的 {minimum} 项，已停止推送")
         with self.lock:

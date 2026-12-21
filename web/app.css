@@ -1970,3 +1970,20 @@ dialog #toast {
 @media (max-height: 500px) {
   .config-dialog > :is(.dialog-head, .config-actions, .setup-head, .setup-foot) { padding-block: 7px; }
 }
+
+/* Real-source checks belong to the selected review, separate from the release action. */
+.runtime-check {
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.runtime-check p, .runtime-check small { margin: 5px 0; color: var(--muted); font-size: 12px; }
+.runtime-check small { display: block; }
+.runtime-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
+.runtime-fields label { font-size: 12px; min-width: 0; }
+.runtime-fields .field { margin-top: 3px; width: 100%; min-width: 0; }
+.runtime-confirm { display: flex; align-items: center; gap: 6px; margin: 10px 0; font-size: 13px; }
+.runtime-check .runtime-error { color: var(--red); }
+.verified-source { color: var(--green); font-size: 13px; margin: 8px 0; }

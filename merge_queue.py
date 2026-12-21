@@ -163,7 +163,10 @@ import pipeline
 git='/Library/Developer/CommandLineTools/usr/bin/git'
 if pathlib.Path(git).is_file(): pipeline.GIT[0]=git
 if not compileall.compile_dir('.',quiet=2): sys.exit(1)
-suite=unittest.defaultTestLoader.loadTestsFromNames(['test_integration','test_projects','test_merge_queue'])
+names=['test_integration','test_projects','test_merge_queue']
+if pathlib.Path('acceptance.py').is_file() or pathlib.Path('tests/test_acceptance.py').is_file():
+    names.append('test_acceptance')
+suite=unittest.defaultTestLoader.loadTestsFromNames(names)
 sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())
 """
         p.sandbox(root,[python,"-c",script],isolated=True,timeout=360,stop=stop)

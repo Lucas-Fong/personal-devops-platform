@@ -581,3 +581,17 @@ test("Nexus 基线改变显示冲突范围，保留重新验收要求",()=>{
   assert.match(html,/重新验收/);
   assert.doesNotMatch(html,/data-do="accept"/);
 });
+
+test("外部数据未核对时先实测，原需求仍能退回",()=>{
+  state.installed={sha:"installed"};
+  const job={state:"review",sha:"installed",passed:670,reviewPolicy:1,runtimeKind:"caldav",runtimeVerified:false};
+  const pending=render(job);
+  assert.match(pending,/data-do="runtimeCheck"/);
+  assert.match(pending,/data-do="feedback"/);
+  assert.doesNotMatch(pending,/data-do="accept"/);
+  const confirmed=render({...job,runtimeVerified:true});
+  assert.match(confirmed,/已实测/);
+  assert.match(confirmed,/data-do="accept"/);
+  const diagnosis=render({state:"ready",needsDiagnosis:true,returnCount:2,reviewPolicy:1});
+  assert.match(diagnosis,/根因复查/);
+});

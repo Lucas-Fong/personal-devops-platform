@@ -42,6 +42,7 @@ fi
 | 要改的功能 | 先读这些文件 |
 | --- | --- |
 | 启动、运行副本、本机接口 | `devops`、`server.py` |
+| 软件验收、历史回归、实测与连续打回 | `acceptance.py`、`board.py`、`review_batch.py`、`pipeline.py`、`tests/test_acceptance.py`。规则按创建时的 `reviewPolicy` 生效，不回填旧任务。 |
 | 状态、调度、任务记录与并发 | `board.py`、`integration.py`、`review_batch.py` |
 | 项目创建、偏好、通用开发与文稿交付 | `project_setup.py`、`projects.py`、`workflow.py` |
 | AI 角色、模型、选择、执行、会话和交接 | `providers/`（`global_pool`/`project_pool`/`pool_limit`）、`board.py` 的 `dispatchPending`/`dispatch_job`/`ask`/`switchProvider`、`pipeline.py` 的 `ask`、`codex_chat.py`、`tests/test_providers.py` |
