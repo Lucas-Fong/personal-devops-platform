@@ -1,5 +1,17 @@
 # 多项目工作台
 
+这是一个在 macOS 本机运行的多项目工作台。你可以用它管理需求队列、调度多个 AI 命令行工具，并在独立的工作目录中开发、测试和验收改动。
+
+## 开源许可与反馈
+
+本项目采用 [MIT 许可证](LICENSE)。欢迎通过 [GitHub Issues](https://github.com/Lucas-Fong/personal-devops-platform/issues) 报告问题或提出建议。提交前请移除日志和截图中的密钥、账号信息及私人内容。
+
+主仓库由维护者提交代码，不接受外部 Pull Request。如需修改，请先 [Fork 本仓库](https://github.com/Lucas-Fong/personal-devops-platform/fork)，再在自己的副本中创建分支。
+
+本仓库包含工作台源码。下文提到的 Nexus 是独立项目，其应用源码不在本仓库中。
+
+## 打开工作台
+
 换用 DeepSeek Harness、WorkBuddy 或其他 AI 时，在本机打开 `DevOps Platform` 目录，从 [AI 接手说明](AI_HANDOFF.md) 开始。里面有首条消息、工作台开发规范、Nexus 排队和验收流程。
 
 在 Codex 的内置浏览器打开 [本机工作台](http://127.0.0.1:47831/)。如果电脑刚刚重启，在本项目的 Codex 对话里说「打开工作台」即可。也可以双击 `启动工作台.command` 启动服务。后台进程由当前登录会话的 launchd 管理，关闭浏览器或对话不会停止队列。没有安装登录启动项。Mac 休眠时不会继续计算。
